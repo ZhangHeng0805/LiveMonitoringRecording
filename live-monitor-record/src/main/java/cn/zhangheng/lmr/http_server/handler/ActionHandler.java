@@ -557,15 +557,19 @@ public class ActionHandler extends AnnotationHandler {
             try {
                 MonitorMain<Room, ?> monitorMain = main.getMonitorMain();
                 String bodyStr = parseRequestBodyStr(httpExchange, charset);
+                // 保存范围：true=写入房间配置文件（永久），false=仅本次运行生效
+                boolean saveToFile = JSONUtil.parseObj(bodyStr).getBool("saveToFile", true);
                 RoomJson bean = JSONUtil.toBean(bodyStr, RoomJson.class);
                 Room room = monitorMain.getRoom();
                 Setting setting = room.getSetting();
                 bean.convert(setting);
                 monitorMain.setAutoRecord(bean.isAutoRecord());
-                // 写回监听文件，重启后设置不丢（录制画质也在其中）
-                FileModeMain.updateRoomSetting(key, bean);
+                if (saveToFile) {
+                    // 写回监听文件，重启后设置不丢
+                    FileModeMain.updateRoomSetting(key, bean);
+                }
                 room.initSetting(setting);
-                msg.setMessage("设置成功!");
+                msg.setMessage(saveToFile ? "设置成功，已保存到文件!" : "设置成功，仅本次运行生效（未写入文件）!");
             } catch (Exception e) {
                 msg.setCode(1);
                 msg.setMessage("设置错误! " + ThrowableUtil.getAllCauseMessage(e));

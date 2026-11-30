@@ -2,6 +2,7 @@ package cn.zhangheng.lmr.http_server.util;
 
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.record.bean.Constant;
+import cn.zhangheng.record.httpServer.router.RequestContext;
 import cn.zhangheng.record.httpServer.util.JWTUtil;
 import cn.zhangheng.lmr.FileModeMain;
 import cn.zhangheng.lmr.bean.RoomFileModel;
@@ -110,7 +111,7 @@ public class CheckUtils {
     /**
      * 是否已达到秘钥级（普通令牌不算，用于决定敏感字段是否脱敏）
      */
-    public static boolean isSecretAuthenticated(HttpExchange httpExchange) {
+    private static boolean isSecretAuthenticated(HttpExchange httpExchange) {
         return authLevel(httpExchange) >= LEVEL_SECRET;
     }
 
@@ -119,11 +120,18 @@ public class CheckUtils {
      * 用于脱敏判断的双保险：等级标记可能因路由/热更新等异常没有写入，
      * 但请求头/参数里的令牌可以独立校验。
      */
-    public static boolean hasSecretToken(HttpExchange httpExchange) {
+    private static boolean hasSecretToken(HttpExchange httpExchange) {
         String token = resolveToken(httpExchange);
         return StrUtil.isNotBlank(token) && JWTUtil.checkApiToken(token);
     }
-
+    /**
+     * 是否需要脱敏：鉴权等级未到秘钥级，或请求里根本没有携带秘钥令牌，都按脱敏处理。
+     * 只看等级标记不够——若标记因路由/热更新异常缺失或被误置，会直接泄露本地路径。
+     */
+    public static boolean needDesensitize(RequestContext ctx) {
+        return !CheckUtils.isSecretAuthenticated(ctx.exchange())
+                || !CheckUtils.hasSecretToken(ctx.exchange());
+    }
     /**
      * 是否已通过任意令牌校验（普通级即可）
      */
@@ -147,7 +155,8 @@ public class CheckUtils {
             msg.setMessage("操作秘钥不能为空！");
             return false;
         }
-        if (!actionKey.equals(Constant.deviceUniqueId)) {
+        if (!actionKey.equals(Constant.deviceUniqueId)
+                && !actionKey.equals(Constant.legacyDeviceUniqueId())) {
             msg.setMessage("操作秘钥错误！");
             return false;
         }

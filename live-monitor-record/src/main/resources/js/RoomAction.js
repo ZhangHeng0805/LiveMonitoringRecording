@@ -459,62 +459,75 @@ function openAddRoomForm() {
         setModalContent(
             "新增直播监听",
             `${SETTING_MODAL_STYLE}
-            <div class="setx setx-2col">
-              <div class="setx-col">
-                <!-- 直播间信息 -->
-                <section class="setx-card">
-                  <div class="setx-title"><i class="fa fa-television"></i>直播间信息</div>
+            <div class="setx">
+              <!-- 直播间信息 -->
+              <section class="setx-card">
+                <div class="setx-title"><i class="fa fa-television"></i>直播间信息</div>
 
-                  <div class="setx-field">
-                    <div class="setx-label">
-                      <span>直播间 ID <span class="setx-required">*</span></span>
-                      <span class="setx-hint-inline">抖音可粘贴分享链接</span>
-                    </div>
-                    <div class="setx-inline">
-                      <input type="text" id="roomID" class="setx-input" style="max-width:none"
-                             placeholder="例如 172730382391，或粘贴分享链接">
-                      <button type="button" id="roomIDParseBtn" class="setx-btn" disabled>
-                        <i class="fa fa-magic"></i><span>解析</span>
-                      </button>
-                    </div>
-                    <p class="setx-help">抖音分享口令 / 短链点「解析」自动提取房间号；哔哩哔哩、快手直接填房间号。</p>
-                  </div>
-
-                  <div class="setx-field">
-                    <div class="setx-label"><span>直播间名称</span></div>
-                    <input type="text" id="roomName" class="setx-input"
-                           placeholder="选填，留空则首次刷新后自动取昵称">
-                  </div>
-
+                <div class="setx-room-grid">
                   <div class="setx-field">
                     <div class="setx-label"><span>直播间平台</span></div>
                     <select id="platform" class="setx-input"></select>
                   </div>
-                </section>
 
-                <!-- 通知与凭据：默认折叠 -->
-                <details class="setx-card setx-collapse">
-                  <summary class="setx-title">
-                    <i class="fa fa-bell-o"></i>通知与凭据
-                    <span class="setx-hint-inline">选填，可稍后改</span>
-                    <i class="fa fa-angle-down setx-collapse-arrow"></i>
-                  </summary>
-                  <div class="setx-collapse-body">
-                    <div class="setx-field">
-                      <div class="setx-label"><span>息知通知地址</span></div>
-                      <input type="text" id="xiZhiUrl" class="setx-input" placeholder="https://xz.qqoq.net/xxx.send">
-                      <p class="setx-help">开播 / 下播推送地址，留空表示不推送。</p>
+                  <div class="setx-field">
+                    <div class="setx-label">
+                      <span>直播间 ID <span class="setx-required">*</span></span>
+                      <span class="setx-hint-inline">粘贴链接自动识别</span>
                     </div>
-                    <div class="setx-field">
-                      <div class="setx-label"><span>直播间 Cookie</span></div>
-                      <textarea id="cookieValue" class="setx-textarea" rows="3"
-                                placeholder="留空沿用全局 Cookie，或填 file:cookie/DouYin.cookie"></textarea>
-                      <p class="setx-help">需要登录态的高画质/粉丝弹幕时再填；支持 <code>file:</code> 文件引用。</p>
+                    <div class="setx-inline setx-room-id-line">
+                      <input type="text" id="roomID" class="setx-input"
+                             placeholder="例如 622216334529（抖音）或 yst30429340（快手）">
+                      <button type="button" id="roomIDParseBtn" class="setx-btn" disabled>
+                        <i class="fa fa-magic"></i><span>解析</span>
+                      </button>
                     </div>
+                  </div>
+                </div>
+
+                <p class="setx-help">支持抖音、快手、B 站直播间链接，粘贴后自动提取 ID 并切换平台；抖音分享口令 / 短链可点「解析」。</p>
+                <details class="setx-roomid-help">
+                  <summary><i class="fa fa-question-circle-o"></i>房间 ID 怎么获取？</summary>
+                  <div class="setx-roomid-body">
+                    <p><b>通用方法：</b>进入直播间，复制浏览器地址栏的链接，取链接中对应的最后一段。</p>
+                    <p><b>抖音：</b><code>https://live.douyin.com/622216334529?...</code> → ID 为 <code>622216334529</code>（问号后面的参数不要）。</p>
+                    <p><b>快手：</b><code>https://live.kuaishou.cn/u/yst30429340</code> → ID 为 <code>yst30429340</code>。</p>
+                    <p><b>哔哩哔哩：</b><code>https://live.bilibili.com/123456</code> → ID 为 <code>123456</code>。</p>
+                    <p class="setx-roomid-tip">注意：抖音、B 站通常是数字；快手是 <code>/u/</code> 后的账号标识，可能包含字母。不要填主播昵称或整条链接。</p>
                   </div>
                 </details>
 
-              </div>
+                <details class="setx-roomid-help setx-optional">
+                  <summary><i class="fa fa-pencil"></i>自定义直播间名称（选填）</summary>
+                  <input type="text" id="roomName" class="setx-input"
+                         placeholder="留空则首次刷新后自动取主播昵称">
+                </details>
+              </section>
+
+              <div class="setx-2col">
+                <div class="setx-col">
+                  <!-- 监听频率 -->
+                  <section class="setx-card">
+                    <div class="setx-title"><i class="fa fa-clock-o"></i>监听频率</div>
+                    <div class="setx-inline">
+                      <input type="number" id="delayIntervalSec" class="setx-input" min="30" step="1" value="60">
+                      <span class="setx-unit">秒</span>
+                    </div>
+                    <p class="setx-help">最小 30 秒，默认 60 秒。数值越大越省资源，代价是开播检测有延迟。</p>
+                  </section>
+
+                  <!-- 录制画质 -->
+                  <section class="setx-card">
+                    <div class="setx-title"><i class="fa fa-film"></i>录制画质</div>
+                    <select id="recordQuality" class="setx-input">
+                      <option value="HIGH" selected>最高画质（默认，推荐）</option>
+                      <option value="MIDDLE">中等画质</option>
+                      <option value="LOW">最低画质</option>
+                    </select>
+                    <p class="setx-help">按接口返回的清晰度档位选择：最高取第一档、中等取中间档、最低取最后一档，只影响本项目的录制。</p>
+                  </section>
+
+                </div>
 
               <div class="setx-col">
                 <!-- 行为开关 -->
@@ -552,30 +565,33 @@ function openAddRoomForm() {
                   </div>
                 </section>
 
-                <!-- 录制画质 -->
-                <section class="setx-card">
-                  <div class="setx-title"><i class="fa fa-film"></i>录制画质</div>
-                  <select id="recordQuality" class="setx-input">
-                    <option value="HIGH" selected>最高画质（默认，推荐）</option>
-                    <option value="MIDDLE">中等画质</option>
-                    <option value="LOW">最低画质</option>
-                  </select>
-                  <p class="setx-help">按接口返回的清晰度档位选择：最高取第一档、中等取中间档、最低取最后一档，只影响本项目的录制。</p>
-                </section>
-
-                <!-- 监听频率 -->
-                <section class="setx-card">
-                  <div class="setx-title"><i class="fa fa-clock-o"></i>监听频率</div>
-                  <div class="setx-inline">
-                    <input type="number" id="delayIntervalSec" class="setx-input" min="10" step="1" value="30">
-                    <span class="setx-unit">秒</span>
+                <!-- 通知与凭据：默认折叠 -->
+                <details class="setx-card setx-collapse">
+                  <summary class="setx-title">
+                    <i class="fa fa-bell-o"></i>通知与凭据
+                    <span class="setx-hint-inline">选填，可稍后改</span>
+                    <i class="fa fa-angle-down setx-collapse-arrow"></i>
+                  </summary>
+                  <div class="setx-collapse-body">
+                    <div class="setx-field">
+                      <div class="setx-label"><span>息知通知地址</span></div>
+                      <input type="text" id="xiZhiUrl" class="setx-input" placeholder="https://xz.qqoq.net/xxx.send">
+                      <p class="setx-help">开播 / 下播推送地址，留空表示不推送。</p>
+                    </div>
+                    <div class="setx-field">
+                      <div class="setx-label"><span>直播间 Cookie</span></div>
+                      <textarea id="cookieValue" class="setx-textarea" rows="3"
+                                placeholder="留空沿用全局 Cookie，或填 file:cookie/DouYin.cookie"></textarea>
+                      <p class="setx-help">需要登录态的高画质/粉丝弹幕时再填；支持 <code>file:</code> 文件引用。</p>
+                    </div>
                   </div>
-                  <p class="setx-help">最小 10 秒，默认 30 秒。数值越大越省资源，代价是开播检测有延迟。</p>
-                </section>
+                </details>
 
               </div>
 
-              <p id="inputError" class="setx-error setx-span hidden"></p>
+              </div>
+
+              <p id="inputError" class="setx-error hidden"></p>
             </div>`,
             [
                 {
@@ -606,7 +622,7 @@ function openAddRoomForm() {
                             return showError("直播间 ID 不能为空");
                         }
                         if (/^http/i.test(roomIDInput)) {
-                            return showError("这里需要房间号，请先点右侧「解析链接」把链接转成房间号");
+                            return showError("这里需要房间号，请先点「解析」把链接转成房间号");
                         }
                         if (delayRaw !== "" && (isNaN(delayIntervalSec) || delayIntervalSec < 10)) {
                             return showError("刷新频率必须是大于等于 10 的整数");
@@ -678,19 +694,37 @@ function openAddRoomForm() {
         const roomIDDom = document.getElementById("roomID");
         const parseBtn = document.getElementById("roomIDParseBtn");
 
-        // 输入时：本地能直读房间号的链接直接提取，分享口令才交给后端解析
+        // 从常见直播链接中直接提取 ID：抖音 / B站 / 快手
+        function extractRoomIdFromLink(value) {
+            const text = (value || "").trim();
+            let match = text.match(/live\.douyin\.com\/(\d+)/i);
+            if (match) return { id: match[1], platform: "DouYin" };
+
+            match = text.match(/live\.kuaishou\.(?:cn|com)\/u\/([A-Za-z0-9_-]+)/i);
+            if (match) return { id: match[1], platform: "KuaiShou" };
+
+            match = text.match(/live\.bilibili\.com\/(?:[A-Za-z]+\/)?(\d+)/i);
+            if (match) return { id: match[1], platform: "Bili" };
+
+            return null;
+        }
+
+        // 链接能直接在本地提取时，自动填 ID 并切换平台
+        function tryAutoExtract() {
+            const info = extractRoomIdFromLink(roomIDDom.value);
+            if (!info) return false;
+            roomIDDom.value = info.id;
+            setPlatformByValue(info.platform);
+            return true;
+        }
+
+        // 输入时：本地能直读房间号的链接直接提取，分享口令/短链才交给后端解析
         function syncParseBtn() {
             const value = roomIDDom.value.trim();
-            const isLiveLink = /live\.douyin\.com\/\d+/.test(value);
-            if (isLiveLink) {
-                const match = value.match(/live\.douyin\.com\/(\d+)/);
-                if (match) {
-                    roomIDDom.value = match[1];
-                    setPlatformByValue("DouYin");
-                    parseBtn.disabled = true;
-                    parseBtn.title = "已从链接中提取房间号，无需再解析";
-                    return;
-                }
+            if (tryAutoExtract()) {
+                parseBtn.disabled = true;
+                parseBtn.title = "已从链接中自动识别房间 ID，无需再解析";
+                return;
             }
             // 纯数字本身就是房间号，不让点解析，避免白跑一次浏览器
             if (/^\d{5,20}$/.test(value)) {
@@ -698,13 +732,28 @@ function openAddRoomForm() {
                 parseBtn.title = "这已经是直播间号，无需解析";
                 return;
             }
-            // 只有含 douyin 且有内容时才需要解析
+            // 抖音分享口令 / 短链才需要后端浏览器解析
             const needParse = value.indexOf("douyin") > -1 && value.indexOf("http") > -1;
             parseBtn.disabled = !needParse;
-            parseBtn.title = needParse ? "解析分享链接为直播间号" : "粘贴抖音分享链接后可解析";
+            parseBtn.title = needParse ? "解析分享链接为直播间号" : "粘贴直播链接后会自动识别";
         }
 
         roomIDDom.addEventListener("input", debounce(syncParseBtn, 200));
+
+        // 粘贴后：能本地提取就自动填；抖音短链/分享口令自动调用后端解析一次
+        roomIDDom.addEventListener("paste", function () {
+            setTimeout(function () {
+                if (tryAutoExtract()) {
+                    syncParseBtn();
+                    return;
+                }
+                const value = roomIDDom.value.trim();
+                syncParseBtn();
+                if (value.indexOf("http") > -1 && value.indexOf("douyin") > -1 && !parseBtn.disabled) {
+                    parseBtn.click();
+                }
+            }, 30);
+        });
 
         function setPlatformByValue(value) {
             if (platformSelectDom && value && platformName[value]) {
@@ -827,11 +876,11 @@ function openRoomSettingForm(roomKey, room) {
               <section class="setx-card">
                 <div class="setx-title"><i class="fa fa-clock-o"></i>监听频率</div>
                 <div class="setx-inline">
-                  <input type="number" id="delayIntervalSec" class="setx-input" min="10" step="1"
+                  <input type="number" id="delayIntervalSec" class="setx-input" min="30" step="1"
                          value="${delayValue}" placeholder="留空沿用全局设置">
                   <span class="setx-unit">秒</span>
                 </div>
-                <p class="setx-help">最小 10 秒。留空表示沿用全局 <code>monitor.delayIntervalSec</code>，数值越大越省资源。</p>
+                <p class="setx-help">最小 30 秒。留空表示沿用全局 <code>monitor.delayIntervalSec</code>，数值越大越省资源。</p>
               </section>
 
               <!-- 录制画质 -->
@@ -933,6 +982,7 @@ function openRoomSettingForm(roomKey, room) {
 
                         const cookieValueInput = document.getElementById("cookieValue").value.trim();
                         const xiZhiUrlInput = document.getElementById("xiZhiUrl").value.trim();
+                        const saveToFile = document.getElementById("saveToFile").checked;
 
                         submitting = true;
                         const saveBtn = modalFooter.querySelector("button:last-child");
@@ -956,6 +1006,7 @@ function openRoomSettingForm(roomKey, room) {
                             }
                             postRequest(`action/setting?actionKey=${encodeURIComponent(submitKey)}&key=${encodeURIComponent(roomKey)}`, {
                                 isAutoRecord: document.getElementById("isAutoRecord").checked,
+                                saveToFile: saveToFile,
                                 platform: room.platform,
                                 setting: {
                                     delayIntervalSec: delayIntervalSec,
@@ -985,6 +1036,28 @@ function openRoomSettingForm(roomKey, room) {
             ],
             { maxWidth: "min(46rem, 94vw)", hint: roomHint }
         );
+
+        // 底部保存范围：默认写入房间配置文件（永久生效），取消勾选则只改本次运行
+        const persistWrap = document.createElement("label");
+        persistWrap.className = "setx-persist";
+        persistWrap.innerHTML = `
+            <input type="checkbox" id="saveToFile" checked>
+            <span>
+                <b id="persistName">永久保存</b>
+                <em id="persistDesc">写入房间配置文件，重启后仍生效</em>
+            </span>`;
+        modalFooter.insertBefore(persistWrap, modalFooter.firstChild);
+        const persistInput = document.getElementById("saveToFile");
+        const persistName = document.getElementById("persistName");
+        const persistDesc = document.getElementById("persistDesc");
+        function syncPersistState() {
+            const permanent = persistInput.checked;
+            persistName.textContent = permanent ? "永久保存" : "仅本次运行";
+            persistDesc.textContent = permanent ? "写入房间配置文件，重启后仍生效" : "不写文件，重启后恢复为已保存的设置";
+            persistWrap.classList.toggle("once", !permanent);
+        }
+        persistInput.addEventListener("change", syncPersistState);
+        syncPersistState();
 
         // 「清除」按钮：清空输入并把状态标记为待清除
         document.querySelectorAll(".setx-clear").forEach(function (btn) {
@@ -1041,6 +1114,23 @@ const SETTING_MODAL_STYLE = `
   .setx-textarea { resize: vertical; min-height: 5.5rem; font-family: ui-monospace, Consolas, monospace; }
   .setx-help { margin-top: .45rem; font-size: .74rem; line-height: 1.5; color: #9ca3af; }
   .setx-help code { background: #f3f4f6; border-radius: .25rem; padding: .05rem .25rem; color: #6b7280; }
+  .setx-roomid-help { margin-top: .5rem; font-size: .74rem; color: #6b7280; }
+  .setx-roomid-help summary { display: inline-flex; align-items: center; gap: .3rem; cursor: pointer;
+    color: #2563eb; list-style: none; user-select: none; }
+  .setx-roomid-help summary::-webkit-details-marker { display: none; }
+  .setx-roomid-help[open] summary { margin-bottom: .4rem; }
+  .setx-roomid-body { padding: .55rem .65rem; background: #f8fafc; border: 1px dashed #dbeafe;
+    border-radius: .5rem; line-height: 1.7; }
+  .setx-roomid-body p { margin: 0; }
+  .setx-roomid-body p + p { margin-top: .3rem; }
+  .setx-roomid-body b { color: #374151; }
+  .setx-roomid-body code { background: #eff6ff; border-radius: .25rem; padding: .05rem .25rem; color: #2563eb; word-break: break-all; }
+  .setx-roomid-tip { color: #b45309; }
+  .setx-room-grid { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .65rem; align-items: start; }
+  .setx-room-grid .setx-field + .setx-field { margin-top: 0; }
+  .setx-room-id-line .setx-input { max-width: none; }
+  .setx-optional { margin-top: .55rem; }
+  .setx-optional input { margin-top: .45rem; }
   .setx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
   .setx-toggle { display: flex; align-items: flex-start; gap: .5rem; padding: .5rem .6rem; background: #fff;
     border: 1px solid #eef1f5; border-radius: .55rem; cursor: pointer; transition: border-color .15s, background .15s; }
@@ -1048,6 +1138,14 @@ const SETTING_MODAL_STYLE = `
   .setx-toggle input { margin-top: .15rem; width: 1rem; height: 1rem; accent-color: #3b82f6; cursor: pointer; }
   .setx-toggle-name { font-size: .82rem; font-weight: 600; color: #1f2937; }
   .setx-toggle-desc { font-size: .73rem; color: #9ca3af; margin-top: .15rem; line-height: 1.4; }
+  .setx-persist { display: flex; align-items: center; gap: .5rem; margin-right: auto;
+    padding: .32rem .55rem; border: 1px solid #eef1f5; border-radius: .5rem; background: #fcfdff;
+    cursor: pointer; user-select: none; }
+  .setx-persist.once { border-color: #fde68a; background: #fffbeb; }
+  .setx-persist input { width: 1rem; height: 1rem; accent-color: #3b82f6; cursor: pointer; }
+  .setx-persist b { display: block; font-size: .78rem; color: #374151; line-height: 1.2; }
+  .setx-persist em { display: block; font-style: normal; font-size: .68rem; color: #9ca3af; line-height: 1.2; margin-top: .12rem; }
+  .setx-persist.once b { color: #b45309; }
   .setx-field + .setx-field { margin-top: .65rem; }
   .setx-label { display: flex; align-items: center; gap: .45rem; font-size: .8rem; font-weight: 600;
     color: #374151; margin-bottom: .4rem; }
@@ -1078,6 +1176,9 @@ const SETTING_MODAL_STYLE = `
   }
   .setx-error { font-size: .78rem; color: #dc2626; background: #fef2f2; border: 1px solid #fecaca;
     border-radius: .45rem; padding: .45rem .6rem; word-break: break-all; overflow-wrap: anywhere; }
-  @media (max-width: 640px) { .setx-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) {
+    .setx-grid { grid-template-columns: 1fr; }
+    .setx-room-grid { grid-template-columns: 1fr; }
+  }
 </style>`;
 

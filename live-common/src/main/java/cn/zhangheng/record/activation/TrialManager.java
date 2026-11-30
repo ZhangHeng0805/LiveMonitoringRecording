@@ -84,11 +84,30 @@ public final class TrialManager {
      * @param trialDays      试用总天数，小于 1 时按 1 天处理
      */
     public static TrialStatus check(String deviceUniqueId, int trialDays) {
+        return check(deviceUniqueId, trialDays, null);
+    }
+
+    /**
+     * 带旧设备 ID 兼容的试用检查：升级后新稳定 ID 还没有记录时，
+     * 若旧 ID 存在有效试用记录，则沿用旧记录并迁移到新 ID，避免试用期被重置。
+     *
+     * @param legacyDeviceUniqueId 旧版设备标识，可为 null
+     */
+    public static TrialStatus check(String deviceUniqueId, int trialDays, String legacyDeviceUniqueId) {
         int days = Math.max(1, trialDays);
         long totalMillis = (long) days * DAY_MS;
         long now = System.currentTimeMillis();
 
         TrialRecord record = load(deviceUniqueId);
+        if (record == null && legacyDeviceUniqueId != null
+                && !legacyDeviceUniqueId.isEmpty()
+                && !legacyDeviceUniqueId.equals(deviceUniqueId)) {
+            record = load(legacyDeviceUniqueId);
+            if (record != null) {
+                // 旧记录迁移到新 ID，后续不再依赖旧标识
+                save(record, deviceUniqueId);
+            }
+        }
         if (record == null) {
             // 首次使用：从现在开始计时
             TrialRecord created = new TrialRecord(now, now);

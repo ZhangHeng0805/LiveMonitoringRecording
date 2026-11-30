@@ -3,6 +3,7 @@ package cn.zhangheng.record.activation;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import cn.zhangheng.record.bean.Constant;
 import com.zhangheng.util.EncryptUtil;
 
 import java.io.IOException;
@@ -53,7 +54,7 @@ public class ActivationUtil {
             throw new ErrorException("设备唯一标识为空，无法校验激活码！");
         }
         ActivationInfo info = parseAndVerify(activationCode);
-        if (!deviceUniqueId.equals(info.getDeviceUniqueId())) {
+        if (!isSameDevice(deviceUniqueId, info.getDeviceUniqueId())) {
             throw new ErrorException("激活码设备不一致，验证失败！");
         }
         checkValidPeriod(info, System.currentTimeMillis());
@@ -75,7 +76,7 @@ public class ActivationUtil {
         if (licenseExists(licensePath)) {
             try {
                 ActivationInfo info = parseAndVerify(readActivationCode(licensePath));
-                if (!deviceUniqueId.equals(info.getDeviceUniqueId())) {
+                if (!isSameDevice(deviceUniqueId, info.getDeviceUniqueId())) {
                     throw new ErrorException("激活码设备不一致，验证失败！");
                 }
                 try {
@@ -92,13 +93,24 @@ public class ActivationUtil {
         if (trialDays <= 0) {
             return ActivationResult.blocked("未找到激活文件（" + licensePath + "），且未开放试用，请获取激活码后重试！");
         }
-        TrialManager.TrialStatus status = TrialManager.check(deviceUniqueId, trialDays);
+        TrialManager.TrialStatus status = TrialManager.check(deviceUniqueId, trialDays, Constant.legacyDeviceUniqueId());
         if (status.isExpired()) {
             return ActivationResult.trialExpiredBlocked(
                     "试用期已结束（共" + status.getTrialDays() + "天），请将激活文件放到程序目录后重新启动！",
                     status.getTrialDays());
         }
         return ActivationResult.trial(status.getRemainingDays(), status.getTrialDays());
+    }
+
+    /**
+     * 设备是否匹配：新稳定 ID 优先；升级前的旧版 ID（含网卡 MAC）也允许通过，
+     * 避免算法升级导致已签发的激活码全部失效。
+     */
+    private static boolean isSameDevice(String currentDeviceId, String licensedDeviceId) {
+        if (licensedDeviceId == null || licensedDeviceId.isEmpty()) return false;
+        if (licensedDeviceId.equals(currentDeviceId)) return true;
+        String legacy = Constant.legacyDeviceUniqueId();
+        return legacy != null && !legacy.isEmpty() && legacy.equals(licensedDeviceId);
     }
 
     private static boolean licenseExists(String licensePath) {

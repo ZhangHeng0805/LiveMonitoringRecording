@@ -24,11 +24,27 @@ public class Constant {
     public final static int TrialDays = 7;
     public final static String WeChatOfficialAccount = "https://mp.weixin.qq.com/s?__biz=MzIwMDQ2OTg4NA==&mid=2247484118&idx=1&sn=30dd3f7f2a4d93a6fdce4fb808e7c506&chksm=96fdfec5a18a77d35645d8e8f55477353aeb9a949fc73a2c302ca336155f8becae635e26f022#rd";
     //默认最小监听间隔延时（秒）
-    public final static int minDelayIntervalSec = 20;
+    public final static int minDelayIntervalSec = 30;
     //默认最大监听线程
     public final static int maxMonitorThreads = 10;
-    //设备标识ID
+    //设备标识ID（稳定硬件指纹：MachineGuid + BIOS UUID + 主板 + CPU，不受网络/网卡启停与枚举顺序影响）
     public final static String deviceUniqueId = new DeviceInfoCollector().getDeviceUniqueId();
+    private static volatile String legacyDeviceUniqueIdCache;
+
+    /**
+     * 旧版设备标识（主板 + CPU + 网卡MAC）：会优先匹配现有激活文件中的旧ID，仅用于升级兼容。
+     * 按需计算，避免每次启动都枚举网卡拖慢启动。
+     */
+    public static String legacyDeviceUniqueId() {
+        String cached = legacyDeviceUniqueIdCache;
+        if (cached != null) return cached;
+        synchronized (Constant.class) {
+            if (legacyDeviceUniqueIdCache == null) {
+                legacyDeviceUniqueIdCache = new DeviceInfoCollector().getLegacyDeviceUniqueId();
+            }
+            return legacyDeviceUniqueIdCache;
+        }
+    }
     //api接口会话有效期（秘钥令牌）
     public final static long apiExpireSec = 2 * 60 * 60;
     //普通令牌有效期（公开签发，30 分钟足够只读浏览，过期自动换新）

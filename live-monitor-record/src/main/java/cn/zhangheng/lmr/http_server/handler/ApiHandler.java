@@ -81,7 +81,7 @@ public class ApiHandler extends AnnotationHandler {
         }
         List<Map<String, Object>> collect = roomsQueryHelper.get(roomsKey, 5000);
         // 普通令牌（含匿名获取的）一律脱敏：只有秘钥令牌/同源会话才给全量
-        msg.setData(CheckUtils.isSecretAuthenticated(ctx.exchange()) ? collect : maskForPublic(collect));
+        msg.setData(CheckUtils.needDesensitize(ctx) ? maskForPublic(collect) : collect);
     }
 
     /**
@@ -115,29 +115,26 @@ public class ApiHandler extends AnnotationHandler {
             entries.remove("cookie");
             entries.append("statistics", main.getMonitorMain().statistics(null, room));
             JSONObject setting = entries.getJSONObject("setting");
+            Map<String, Object> settingMap = new HashMap<>();
             String cookie = setting.getStr("cookie" + room.getPlatform().name(), "");
             if (!cookie.isEmpty()) {
-                setting.set("cookie", cookie.length() > 100 ? cookie.substring(0, 100) + "......" : cookie);
+                settingMap.put("cookie", cookie.length() > 100 ? cookie.substring(0, 100) + "......" : cookie);
             }
-            setting.remove("cookieDouYin");
-            setting.remove("cookieBili");
-            setting.remove("cookieKuaiShou");
-            setting.remove("ffmpegPath");
-            setting.remove("activateVoucherPath");
-            setting.remove("recordType");
-            setting.remove("monitorServerPort");
-            setting.remove("browserIsPageClear");
-            setting.remove("browserHeadless");
-            setting.remove("maxMonitorThreads");
-            setting.set("isAutoRecord", main.getMonitorMain().isAutoRecord());
+            settingMap.put("delayIntervalSec",setting.getInt("delayIntervalSec"));
+            settingMap.put("isLoop",setting.getBool("isLoop"));
+            settingMap.put("openSubtitle",setting.getBool("openSubtitle"));
+            settingMap.put("convertFlvToMp4",setting.getBool("convertFlvToMp4"));
+            settingMap.put("recordQuality",setting.get("recordQuality"));
+
+            settingMap.put("isAutoRecord", main.getMonitorMain().isAutoRecord());
             String xiZhiUrl = setting.getStr("xiZhiUrl");
             if (StrUtil.isBlank(xiZhiUrl)) {
-                setting.putOnce("isNotice", Boolean.FALSE);
+                settingMap.put("isNotice", Boolean.FALSE);
             } else {
-                setting.putOnce("isNotice", Boolean.TRUE);
-                setting.set("xiZhiUrl", StrUtil.replace(xiZhiUrl, 25, 50, "***"));
-
+                settingMap.put("isNotice", Boolean.TRUE);
+                settingMap.put("xiZhiUrl", StrUtil.replace(xiZhiUrl, 25, 50, "***"));
             }
+            entries.set("setting", settingMap);
             map.put("room", entries);
             Recorder recorder = main.getMonitorMain().getRecorder();
             if (recorder != null) {

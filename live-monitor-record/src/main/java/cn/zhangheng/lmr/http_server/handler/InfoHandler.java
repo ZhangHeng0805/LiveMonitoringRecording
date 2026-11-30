@@ -76,7 +76,7 @@ public class InfoHandler extends AnnotationHandler {
     public void browser(RequestContext ctx) {
         Message<Object> msg = ctx.message();
         // 双保险：鉴权等级和请求自带的秘钥令牌必须同时成立才返回完整信息，缺一即脱敏
-        msg.setData(PlaywrightBrowserFactory.statusSnapshot(needDesensitize(ctx)));
+        msg.setData(PlaywrightBrowserFactory.statusSnapshot(CheckUtils.needDesensitize(ctx)));
         msg.setMessage("浏览器组件状态获取成功");
     }
 
@@ -87,17 +87,9 @@ public class InfoHandler extends AnnotationHandler {
     @Endpoint(value = "/cpolar", match = Endpoint.Match.EXACT, auth = AuthPolicy.NORMAL)
     public void cpolar(RequestContext ctx) {
         Message<Object> msg = ctx.message();
-        msg.setData(CpolarToolStarter.statusSnapshot(needDesensitize(ctx)));
+        msg.setData(CpolarToolStarter.statusSnapshot(CheckUtils.needDesensitize(ctx)));
         msg.setMessage("内网穿透组件状态获取成功");
     }
-
-    /**
-     * 是否需要脱敏：鉴权等级未到秘钥级，或请求里根本没有携带秘钥令牌，都按脱敏处理。
-     * 只看等级标记不够——若标记因路由/热更新异常缺失或被误置，会直接泄露本地路径。
-     */
-    private static boolean needDesensitize(RequestContext ctx) {
-        return !CheckUtils.isSecretAuthenticated(ctx.exchange())
-                || !CheckUtils.hasSecretToken(ctx.exchange());
-    }
+    
 
 }
