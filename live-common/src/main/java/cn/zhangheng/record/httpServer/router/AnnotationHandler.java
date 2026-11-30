@@ -157,6 +157,13 @@ public abstract class AnnotationHandler extends JSONHandler {
             log.error("{}{}接口异常:{}", prefix, indexPath, ThrowableUtil.getAllCauseMessage(e));
         }
 
+        // 处理器若调用过脱敏判定，把结果放到响应头，前端可据此显示/判断是否脱敏
+        Object desensitize = httpExchange.getAttribute(RequestContext.ATTR_DESENSITIZE);
+        if (desensitize instanceof Boolean) {
+            httpExchange.getResponseHeaders().set("X-LMR-Desensitized",
+                    ((Boolean) desensitize) ? "true" : "false");
+        }
+
         if (httpExchange.getResponseCode() == -1) {
             responseJson(httpExchange, ctx.message());
         }

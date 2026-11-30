@@ -171,18 +171,16 @@
     }
 
     /**
-     * 状态查询优先带秘钥令牌（静默，不弹验证框）：后端据此判断是否脱敏，
-     * 验证过操作秘钥后才能看到 Playwright 版本 / Chromium 路径的真实值。
-     * 没有有效秘钥令牌时退回普通令牌（接口仍可访问，只是这些字段显示 ***）。
+     * 状态查询走通用的“可选秘钥”请求：本次会话验证过操作秘钥才带秘钥令牌，
+     * 后端据此决定是否脱敏；未验证或令牌过期时自动退回普通令牌（字段显示 ***）。
      */
     async function loadBrowserStatus(showError) {
         if (loading) return;
         loading = true;
         try {
-            var msg = await fetchStatusWithSecretToken();
-            if (!msg) {
-                msg = await getRequest("info/browser", null, 8000, "normal");
-            }
+            var msg = (typeof getOptionalSecretRequest === "function")
+                ? await getOptionalSecretRequest("info/browser", null, 8000)
+                : await getRequest("info/browser", null, 8000, "normal");
             if (!msg || !msg.success) {
                 if (showError) notifyDialog((msg && msg.message) || "浏览器组件状态获取失败", {title:"浏览器组件", tone:"danger"});
                 return;
@@ -194,38 +192,6 @@
             }
         } finally {
             loading = false;
-        }
-    }
-
-    async function fetchStatusWithSecretToken() {
-        // 只有本次会话亲手验证过秘钥才用秘钥令牌取真实数据；
-        // 记住的令牌不算已验证；旧版 util.js 没有该函数时按未验证处理（宁可脱敏也不泄露）
-        if (typeof isSecretVerified !== "function" || !isSecretVerified()) return null;
-        var secret = null;
-        try {
-            if (typeof isTokenValid === "function" && isTokenValid(TOKEN_KIND.SECRET)) {
-                secret = readToken(TOKEN_KIND.SECRET).token;
-            }
-        } catch (e) {
-            secret = null;
-        }
-        if (!secret) return null;
-        var controller = new AbortController();
-        var timer = setTimeout(function () {
-            controller.abort();
-        }, 8000);
-        try {
-            var base = (typeof MainUrl !== "undefined" && MainUrl) ? MainUrl : (window.MainUrl || "");
-            var res = await fetch(base + "info/browser", {
-                headers: {Authorization: "Bearer " + secret},
-                signal: controller.signal
-            });
-            if (!res.ok) return null;
-            return await res.json();
-        } catch (e) {
-            return null;
-        } finally {
-            clearTimeout(timer);
         }
     }
 

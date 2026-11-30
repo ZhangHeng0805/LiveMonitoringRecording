@@ -91,7 +91,7 @@ public abstract class MyHandler implements HttpHandler {
         respHeaders.set("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS");
         // 让前端能读到分片/长度相关响应头（跨域默认不可见）
         respHeaders.set("Access-Control-Expose-Headers",
-                "Content-Type, Content-Length, Content-Range, Accept-Ranges, Content-Disposition");
+                "Content-Type, Content-Length, Content-Range, Accept-Ranges, Content-Disposition, X-LMR-Desensitized");
         respHeaders.set("Access-Control-Max-Age", "3600");
         respHeaders.set("Vary", "Origin"); //告诉浏览器Origin是动态变化的
         if ("OPTIONS".equals(httpExchange.getRequestMethod())) {

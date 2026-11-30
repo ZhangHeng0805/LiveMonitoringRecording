@@ -1605,24 +1605,24 @@
         }
     </style>
 
-    <link rel="stylesheet" href="js/codemirror/codemirror.css">
+    <link rel="stylesheet" href="css/codemirror.css">
     <script src="js/mainURL.js"></script>
     <script src="js/ui.js?v=3.7.5"></script>
-    <script src="js/util.js?v=3.7.5"></script>
+    <script src="js/util.js?v=3.7.26"></script>
     <script src="js/index.js?v=3.7.5"></script>
-    <script src="js/RoomAction.js?v=3.7.17"></script>
+    <script src="js/RoomAction.js?v=3.7.26"></script>
     <script src="js/DouYinModel.js"></script>
     <script src="js/BiliBiliModel.js"></script>
     <script src="js/FileResourceSelect.js"></script>
     <script src="js/client-info.js"></script>
     <script src="js/RoomRecycle.js?v=3.7.5"></script>
     <!-- 带版本参数，避免浏览器缓存旧脚本导致组件面板/徽标不更新 -->
-    <script src="js/BrowserPanel.js?v=3.7.9"></script>
-    <script src="js/CpolarPanel.js?v=3.7.6"></script>
+    <script src="js/BrowserPanel.js?v=3.7.24"></script>
+    <script src="js/CpolarPanel.js?v=3.7.24"></script>
     <script src="js/codemirror/codemirror.js"></script>
     <script src="js/codemirror/mode/properties/properties.js"></script>
     <script src="js/codemirror/addon/selection/active-line.js"></script>
-    <script src="js/ConfigPanel.js?v=3.7.22"></script>
+    <script src="js/ConfigPanel.js?v=3.7.23"></script>
 </head>
 
 <body class="lml-body">
@@ -1948,13 +1948,12 @@
 
     let sessionExpiredShown = false;
 
-    // 取数：普通只读接口，前端自动拿普通令牌访问（陌生人也能看，但敏感字段已脱敏）；
-    // 未拿到令牌或服务端返回 403 时，publicFetch 会自动升级为普通/秘钥令牌请求
+    // 取数：普通只读接口；验证过操作秘钥时静默带秘钥令牌取全量，否则普通令牌取脱敏数据
     async function requestRooms(isManual, signal) {
-        return publicFetch(MainUrl + "api/rooms?manual=" + isManual, {
+        return authFetch(MainUrl + "api/rooms?manual=" + isManual, {
             signal: signal,
             credentials: "include"
-        });
+        }, API_AUTH_MODE.OPTIONAL_SECRET);
     }
 
     // 获取数据
@@ -2332,3 +2331,6 @@
 </body>
 
 </html>
+
+
+

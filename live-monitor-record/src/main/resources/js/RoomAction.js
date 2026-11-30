@@ -144,6 +144,9 @@ function showActionBeforeModal(actionLabel, onSubmit, onCancel) {
  */
 function requireVerified(onReady) {
     if (hasSecretTokenReady()) {
+        // 有效秘钥令牌代表本次会话已完成操作验证；补上验证标记，
+        // 否则“验证后打开设置”只会读配置，不会把后续状态接口升级成秘钥请求，数据仍是脱敏的
+        if (typeof markSecretVerified === "function") markSecretVerified();
         let key = "";
         try {
             key = (window.localStorage && window.localStorage.getItem("actionKey")) || "";
@@ -862,6 +865,8 @@ function openRoomSettingForm(roomKey, room) {
     const platformText = (typeof platformName !== "undefined" && platformName[room.platform]) || room.platform || "";
     const roomHint = [platformText, roomKey].filter(Boolean).join(" · ");
     let submitting = false;
+    // 用户点了「清除」才发送空字符串，明确让后端删除该字段；没点过仍发 null，保持原配置
+    const clearedFields = {xiZhiUrl: false, cookieValue: false};
 
     const delayValue = setting.delayIntervalSec === null || setting.delayIntervalSec === undefined ? "" : setting.delayIntervalSec;
     const qualityValue = normalizeRecordQuality(setting.recordQuality);
@@ -1014,8 +1019,8 @@ function openRoomSettingForm(roomKey, room) {
                                     openSubtitle: document.getElementById("openSubtitle").checked,
                                     isLoop: document.getElementById("isLoop").checked,
                                     recordQuality: document.getElementById("recordQuality").value,
-                                    cookie: cookieValueInput.length > 0 ? cookieValueInput : null,
-                                    xiZhiUrl: xiZhiUrlInput.length > 0 ? xiZhiUrlInput : null,
+                                    cookie: clearedFields.cookieValue ? "" : (cookieValueInput.length > 0 ? cookieValueInput : null),
+                                    xiZhiUrl: clearedFields.xiZhiUrl ? "" : (xiZhiUrlInput.length > 0 ? xiZhiUrlInput : null),
                                 }
                             }).then((msg) => {
                                 restore();
@@ -1059,15 +1064,21 @@ function openRoomSettingForm(roomKey, room) {
         persistInput.addEventListener("change", syncPersistState);
         syncPersistState();
 
-        // 「清除」按钮：清空输入并把状态标记为待清除
+        // 「清除」按钮：清空输入、更新占位提示，并标记保存时发送空字符串（后端才会真正删除）
         document.querySelectorAll(".setx-clear").forEach(function (btn) {
             btn.addEventListener("click", function () {
                 const targetId = this.dataset.clear;
                 const dom = document.getElementById(targetId);
-                if (dom) dom.value = "";
+                if (dom) {
+                    dom.value = "";
+                    dom.placeholder = targetId === "xiZhiUrl"
+                        ? "请填写息知通知地址,例:https://xz.qqoq.net/xxx.send"
+                        : "粘贴 Cookie 内容，或填写 file:cookie/DouYin.cookie 引用本地文件";
+                }
+                clearedFields[targetId] = true;
                 const chip = document.getElementById(targetId === "xiZhiUrl" ? "xiZhiChip" : "cookieChip");
                 if (chip) {
-                    chip.textContent = "保存后沿用全局";
+                    chip.textContent = targetId === "xiZhiUrl" ? "保存后关闭通知" : "保存后沿用全局";
                     chip.classList.remove("on");
                 }
             });
@@ -1080,6 +1091,8 @@ function openRoomSettingForm(roomKey, room) {
             if (!input || !chip) return;
             input.addEventListener("input", function () {
                 const hasValue = this.value.trim().length > 0;
+                // 手动输入新值就取消“待清除”；手动删空则视为清除
+                clearedFields[inputId] = !hasValue;
                 if (hasValue) {
                     chip.textContent = "已配置";
                     chip.classList.add("on");

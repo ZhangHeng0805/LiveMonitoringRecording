@@ -217,13 +217,23 @@ function ensureApiToken(force) {
  *   覆盖项优先级高于内置表；mode 写 "auto" 表示撤销该条覆盖
  * 控制台调试：LmrAuthRules.list() / .set("action/monitor","private") / .resolve(url)
  * ========================================================================== */
-const API_AUTH_MODE = {PUBLIC: "public", NORMAL: "normal", PRIVATE: "private"};
+const API_AUTH_MODE = {
+    PUBLIC: "public",
+    NORMAL: "normal",
+    PRIVATE: "private",
+    // 本次会话验证过秘钥、且秘钥令牌有效时，静默带秘钥令牌；否则退回普通鉴权。
+    // 用于“普通接口 + 按秘钥令牌决定是否脱敏”的场景，不会弹验证框。
+    OPTIONAL_SECRET: "optional-secret"
+};
 const API_AUTH_RULES_KEY = "lmr.api.authRules";
 const API_AUTH_DEFAULT_MODE = API_AUTH_MODE.NORMAL;
 
 /**
  * 内置规则：显式声明每个接口的鉴权级别，与后端注解保持一致。
- * 普通接口缺省即可（默认 normal），这里只列出公开/私密的边界。
+ * 普通接口缺省即可；这里额外列出：
+ * - public：公开匿名接口，绝不能带秘钥令牌；
+ * - optional-secret：后端调用 CheckUtils.needDesensitize 的接口，按接口单独开启可选秘钥；
+ * - private：必须秘钥令牌的接口。
  */
 const API_AUTH_RULES = [
     {match: "action/auth", mode: API_AUTH_MODE.PUBLIC},              // 秘钥换秘钥令牌，本身必须公开
@@ -233,7 +243,10 @@ const API_AUTH_RULES = [
     {match: "client-info/", mode: API_AUTH_MODE.PUBLIC},             // 埋点上报
     // {match: "info/", mode: API_AUTH_MODE.PUBLIC},                    // 线程/计数只读
     {match: "api/videoParsing", mode: API_AUTH_MODE.PUBLIC},         // 抖音作品解析
-    {match: "api/rooms", mode: API_AUTH_MODE.NORMAL},                // 房间列表（普通令牌，自动脱敏）
+    {match: "api/rooms", mode: API_AUTH_MODE.OPTIONAL_SECRET},        // 房间列表：验证过秘钥给全量，否则脱敏
+    // 普通接口，但携带秘钥令牌时后端返回未脱敏数据；未验证/令牌过期则保持脱敏
+    {match: "info/browser", mode: API_AUTH_MODE.OPTIONAL_SECRET},
+    {match: "info/cpolar", mode: API_AUTH_MODE.OPTIONAL_SECRET},
     {match: "action/refresh", mode: API_AUTH_MODE.NORMAL},
     {match: "action/parseDouYinLink", mode: API_AUTH_MODE.NORMAL},
     // {match: "fileRes/", mode: API_AUTH_MODE.PRIVATE},                // 录制文件下载
@@ -247,7 +260,8 @@ function normalizeApiAuthMode(mode) {
     // 兼容旧版规则表写法
     if (m === "lazy") return API_AUTH_MODE.NORMAL;
     if (m === "required") return API_AUTH_MODE.PRIVATE;
-    if (m === "public" || m === "normal" || m === "private") return m;
+    if (m === "secret-if-verified") return API_AUTH_MODE.OPTIONAL_SECRET;
+    if (m === "public" || m === "normal" || m === "private" || m === "optional-secret") return m;
     return null;
 }
 
@@ -400,7 +414,7 @@ function extractActionKey(url) {
  */
 async function authFetch(url, options, authMode) {
     options = options || {};
-    const mode = resolveApiAuthMode(url, authMode);
+    let mode = resolveApiAuthMode(url, authMode);
     const exec = async function (token) {
         const headers = Object.assign({}, options.headers || {});
         if (token) headers["Authorization"] = "Bearer " + token;
@@ -409,6 +423,18 @@ async function authFetch(url, options, authMode) {
     const needAuth = function (res) {
         return res.status === 401 || res.status === 403;
     };
+
+    // 0) 可选秘钥：仅在“本次会话验证过秘钥 + 秘钥令牌有效”时静默使用，
+    //    失败不弹框，自动退回普通请求（后端会按 needDesensitize 返回脱敏数据）
+    if (mode === API_AUTH_MODE.OPTIONAL_SECRET) {
+        if (isSecretVerified() && isTokenValid(TOKEN_KIND.SECRET)) {
+            const secret = readToken(TOKEN_KIND.SECRET).token;
+            const res = await exec(secret);
+            if (!needAuth(res)) return res;
+            clearToken(TOKEN_KIND.SECRET);
+        }
+        mode = API_AUTH_MODE.NORMAL;
+    }
 
     // 1) 公开接口：不带头、不走鉴权流程
     if (mode === API_AUTH_MODE.PUBLIC) {
@@ -473,9 +499,15 @@ async function authFetch(url, options, authMode) {
  * @returns {Promise<Response>}
  */
 async function publicFetch(url, options) {
+    const mode = resolveApiAuthMode(url);
     // 规则表里明确标 public 的接口：就是纯匿名，不升级鉴权
-    if (resolveApiAuthMode(url) === API_AUTH_MODE.PUBLIC) {
+    if (mode === API_AUTH_MODE.PUBLIC) {
         return fetch(url, options || {});
+    }
+    // 可选秘钥接口不能先匿名试：同源 Cookie 可能让匿名请求拿到 200 + 脱敏数据，
+    // 这时按 403 升级的逻辑永远不会触发。直接走可选秘钥解析，验证过就带秘钥令牌。
+    if (mode === API_AUTH_MODE.OPTIONAL_SECRET) {
+        return authFetch(url, options, mode);
     }
     const res = await fetch(url, options || {});
     if (res.status === 401 || res.status === 403) {
@@ -573,7 +605,11 @@ async function getRequest(path, params, timeoutMs, authMode) {
         if (!res.ok) {
             throw new Error(`网络响应错误: ${res.status} ${res.statusText}`);
         }
+        const desensitizedHeader = res.headers.get("X-LMR-Desensitized");
         const mockData = await res.json();
+        if (desensitizedHeader !== null && mockData && typeof mockData === "object") {
+            mockData.desensitized = desensitizedHeader === "true";
+        }
         console.log(path + "获取的数据:", mockData);
         return mockData;
     } catch (error) {
@@ -601,6 +637,21 @@ async function getRequest(path, params, timeoutMs, authMode) {
         // 无论成功失败，都清除定时器，防止内存残留
         clearTimeout(timeoutId);
     }
+}
+
+/**
+ * 通用的“可选秘钥”GET 请求：
+ * - 本次会话验证过操作秘钥且秘钥令牌有效时，静默带秘钥令牌，后端 needDesensitize=false；
+ * - 未验证 / 令牌过期 / 秘钥被拒时自动退回普通请求，后端保持脱敏，不会弹验证框。
+ * 返回值里的 msg.desensitized 表示后端实际是否脱敏（来自 X-LMR-Desensitized 响应头）。
+ *
+ * @param {string} path 接口路径
+ * @param {Object} [params] URL 参数
+ * @param {number} [timeoutMs] 超时毫秒
+ * @returns {Promise<Object>}
+ */
+async function getOptionalSecretRequest(path, params, timeoutMs) {
+    return getRequest(path, params, timeoutMs, API_AUTH_MODE.OPTIONAL_SECRET);
 }
 
 //发起POST请求
@@ -644,7 +695,11 @@ async function postRequest(path, params, timeoutMs, authMode) {
             throw new Error(`网络响应错误: ${res.status} ${res.statusText}`);
         }
 
+        const desensitizedHeader = res.headers.get("X-LMR-Desensitized");
         const mockData = await res.json();
+        if (desensitizedHeader !== null && mockData && typeof mockData === "object") {
+            mockData.desensitized = desensitizedHeader === "true";
+        }
         console.log(path + "获取的数据:", mockData);
         return mockData;
     } catch (error) {

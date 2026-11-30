@@ -127,10 +127,16 @@ public class CheckUtils {
     /**
      * 是否需要脱敏：鉴权等级未到秘钥级，或请求里根本没有携带秘钥令牌，都按脱敏处理。
      * 只看等级标记不够——若标记因路由/热更新异常缺失或被误置，会直接泄露本地路径。
+     * 调用本方法的接口需在前端 util.js 的 API_AUTH_RULES 中单独标为 optional-secret，
+     * 不要影响其他普通接口的普通令牌策略。
      */
     public static boolean needDesensitize(RequestContext ctx) {
-        return !CheckUtils.isSecretAuthenticated(ctx.exchange())
+        boolean need = !CheckUtils.isSecretAuthenticated(ctx.exchange())
                 || !CheckUtils.hasSecretToken(ctx.exchange());
+        // 把判定结果挂到本次请求上，AnnotationHandler 会统一回写 X-LMR-Desensitized 响应头，
+        // 前端据此显示“是否脱敏”，无需每个接口单独约定字段
+        ctx.exchange().setAttribute(RequestContext.ATTR_DESENSITIZE, need);
+        return need;
     }
     /**
      * 是否已通过任意令牌校验（普通级即可）

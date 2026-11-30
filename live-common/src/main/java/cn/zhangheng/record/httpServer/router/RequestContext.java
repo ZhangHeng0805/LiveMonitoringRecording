@@ -16,6 +16,11 @@ import static cn.zhangheng.record.httpServer.util.HandlerUtils.parseRequestBodyS
  */
 public class RequestContext {
 
+    /**
+     * 处理器是否判定本次响应需要脱敏，挂在 exchange 上，由 AnnotationHandler 统一写响应头
+     */
+    public static final String ATTR_DESENSITIZE = "lmr.response.desensitize";
+
     private final HttpExchange exchange;
     private final String prefix;
     private final String indexPath;
