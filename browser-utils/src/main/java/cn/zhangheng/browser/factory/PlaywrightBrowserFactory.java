@@ -160,7 +160,7 @@ public class PlaywrightBrowserFactory {
         }
         final String expr = expression;
         try {
-            CronTask task = new CronTask("browser-daily-restart", expr, () -> {
+            CronTask task = new CronTask("Playwright浏览器定时重启", expr, () -> {
                 if (isRunning()) {
                     log.info("开始每日低峰重启浏览器（cron: {}）", expr);
                     try {
@@ -181,7 +181,7 @@ public class PlaywrightBrowserFactory {
             });
             task.start();
             if (!task.isRunning()) {
-                task.stop();
+                task.close();
                 log.warn("浏览器每日低峰重启 Cron 表达式没有下一次触发时间：{}", expr);
                 return;
             }
@@ -208,7 +208,7 @@ public class PlaywrightBrowserFactory {
         dailyRestartEnabled = false;
         dailyRestartExpression = null;
         if (task != null) {
-            task.stop();
+            task.close();
         }
         if (wasEnabled) {
             log.info("浏览器每日低峰重启调度已停止");

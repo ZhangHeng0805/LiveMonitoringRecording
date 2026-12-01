@@ -63,9 +63,6 @@ public class AsyncTaskQueue {
     private final AtomicLong totalCostTimeMs = new AtomicLong(0);
     private final AtomicLong maxCostTimeMs = new AtomicLong(0);
 
-    // 全局线程命名计数器
-    private final AtomicInteger GLOBAL_THREAD_COUNTER = new AtomicInteger(0);
-
     // 拒绝策略
     private static final RejectedExecutionHandler QUEUE_FULL_HANDLER = (r, executor) -> {
         BlockingQueue<?> queue = executor.getQueue();

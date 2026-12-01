@@ -39,6 +39,7 @@ public class CpolarToolStarter extends Starter {
         INSTANCE = this;
         registerMBean();
         cpolarStarter = new CpolarStarter();
+        cpolarStarter.setCpolarDailyUpdateGitCron(ConfigKit.get(Setting.class).getCpolarUpdateGitCron());
     }
 
     public static CpolarToolStarter getInstance() {

@@ -1,6 +1,7 @@
 package cn.zhangheng.cpolar;
 
 import cn.hutool.core.map.MapUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.common.cron.CronTask;
@@ -17,6 +18,7 @@ import com.zhangheng.util.ThrowableUtil;
 import com.zhangheng.util.TimeUtil;
 import com.zhangheng.util.UserAgentUtil;
 import lombok.Getter;
+import lombok.Setter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,11 +43,13 @@ public class CpolarStarter {
     private Process process = null;
     private AsyncBatchLogger logger = null;
 
-    private CpolarSetting setting = null;
+    private CpolarSetting cpolarSetting = null;
     private Debouncer debouncer;
     //    private static final String gitRepoDir = "F:\\Git Project\\LiveMonitoringRecordingPage";
-//    private static final String gitFileRelativePath = "redirect/json/config.json";
-//    private static final String exePath = "./bin/cpolar.exe";
+    //    private static final String gitFileRelativePath = "redirect/json/config.json";
+    //    private static final String exePath = "./bin/cpolar.exe";
+    @Setter
+    private String cpolarDailyUpdateGitCron;
     @Getter
     private final String[] localCommand = {"http", "8005"};
     @Getter
@@ -77,16 +81,18 @@ public class CpolarStarter {
         gitTask = new AsyncTaskQueue(1, 10, 10, () -> new ExponentialCountPolicy(5, 2, 300), TimeUnit.SECONDS, "CpolarStarter-GitTask");
         gitTask.start();
         logger = new AsyncBatchLogger(Paths.get("./logs/cpolar-run.log"));
-        setting = ConfigKit.get(CpolarSetting.class, true);
-        try {
-            cronTask = new CronTask("定时更新Git", "0 0 01,12,19 * * ?", () -> {
-                if (isRunning()) {
-                    triggerGitUpload();
-                }
-            });
-            cronTask.start();
-        } catch (ParseException e) {
-            log.error("cronTask任务创建失败！{}", ThrowableUtil.getAllCauseMessage(e));
+        cpolarSetting = ConfigKit.get(CpolarSetting.class, true);
+        if (StrUtil.isNotBlank(cpolarDailyUpdateGitCron)) {
+            try {
+                cronTask = new CronTask("cpolar定时更新Git", cpolarDailyUpdateGitCron, () -> {
+                    if (isRunning()) {
+                        triggerGitUpload();
+                    }
+                });
+                cronTask.start();
+            } catch (ParseException e) {
+                log.error("cronTask任务创建失败！{}", ThrowableUtil.getAllCauseMessage(e));
+            }
         }
     }
 
@@ -96,11 +102,11 @@ public class CpolarStarter {
             localCommand[1] = String.valueOf(port);
             System.out.println("=====启动HTTP端口映射 " + port + "=====");
             highLog("运行命令: " + String.join(" ", localCommand), "info");
-            if (!Files.exists(Paths.get(setting.getExePath()))) {
-                highLog(setting.getExePath() + "端口映射工具不存在！", "warn");
+            if (!Files.exists(Paths.get(cpolarSetting.getExePath()))) {
+                highLog(cpolarSetting.getExePath() + "端口映射工具不存在！", "warn");
                 return;
             }
-            ProcessBuilder pb = new ProcessBuilder(setting.getExePath(),
+            ProcessBuilder pb = new ProcessBuilder(cpolarSetting.getExePath(),
                     localCommand[0],
                     localCommand[1],
                     "--log-level=info",
@@ -130,8 +136,8 @@ public class CpolarStarter {
         if (gitTask != null) {
             gitTask.forceShutdown();
         }
-        if (cronTask!=null){
-            cronTask.stop();
+        if (cronTask != null) {
+            cronTask.close();
         }
         if (debouncer != null) {
             debouncer.destroy();
@@ -219,11 +225,11 @@ public class CpolarStarter {
                     .set("localCommand", String.join(" ", localCommand))
                     .set("ip", JSONUtil.createObj().set("ticket", getIPTicket()))
                     .set("updateTime", TimeUtil.getNowTime());
-            Path file = Paths.get(setting.getGitRepoDir(), setting.getGitFileRelativePath());
+            Path file = Paths.get(cpolarSetting.getGitRepoDir(), cpolarSetting.getGitFileRelativePath());
             highLog(jsonObject.toString(), "info");
             String json = jsonObject.toStringPretty();
             TxtOperation.writeTxtFile(json, file.toFile(), "UTF-8", false);
-            GitUtil.gitUploadFile(setting.getGitRepoDir(), setting.getGitFileRelativePath(), "自动提交");
+            GitUtil.gitUploadFile(cpolarSetting.getGitRepoDir(), cpolarSetting.getGitFileRelativePath(), "自动提交");
             updateGitTime = System.currentTimeMillis();
             isUpdateGitSuccess = true;
         } catch (Exception e) {

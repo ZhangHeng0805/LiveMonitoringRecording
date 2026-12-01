@@ -185,6 +185,14 @@ public class Setting {
     private String browserDailyRestartCron;
 
     /**
+     * cpolar工具每日更新Git的 Cron 表达式（Quartz 风格，6 或 7 段）。
+     * 未配置 或 cpolar未运行 则不生效
+     */
+    @JmxAttribute(desc = "浏览器每日低峰重启Cron表达式")
+    @PropertyValue("monitor.cpolar.updateGitCron")
+    private String  cpolarUpdateGitCron;
+
+    /**
      * 监听间隔延时（秒）
      */
     @JmxAttribute(desc = "监听间隔延时（秒）")
