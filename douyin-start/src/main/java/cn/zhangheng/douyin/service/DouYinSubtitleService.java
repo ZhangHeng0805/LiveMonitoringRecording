@@ -6,9 +6,12 @@ import cn.zhangheng.douyin.browser.DouYinWebcast;
 import cn.zhangheng.douyin.subtitle.AssGenerator;
 import cn.zhangheng.record.DouyinMessageOuter;
 import cn.zhangheng.record.MessageListener;
+import cn.zhangheng.record.SocketListener;
 import cn.zhangheng.record.util.LogUtil;
 import com.zhangheng.util.TimeUtil;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.Response;
+import okhttp3.WebSocket;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -25,8 +28,9 @@ import java.nio.file.Path;
 public class DouYinSubtitleService {
     private final DouYinRoom room;
     private DouYinWebcast webcast = null;
-    private LogUtil subtitleLog = null;
-    private LogUtil chatLog = null;
+    private LogUtil subtitleLog = null;//弹幕日志
+    private LogUtil chatLog = null;//聊天日志
+    private Long startTime = null;
 
     public DouYinSubtitleService(DouYinRoom room) {
         this.room = room;
@@ -60,9 +64,9 @@ public class DouYinSubtitleService {
         if (webcast == null || webcast.isRunning()) return;
         if (subtitleLog == null || chatLog == null) {
             try {
-                String time = TimeUtil.toTime(room.getStartTime(), "yyyy-MM-dd HH-mm-ss");
-                if (subtitleLog == null) subtitleLog = new LogUtil(room, time + "弹幕日志.log");
-                if (chatLog == null) chatLog = new LogUtil(room, time + "聊天弹幕.log");
+                String timePrefixName = TimeUtil.toTime(room.getStartTime(), "yyyy-MM-dd HH-mm-ss");
+                if (subtitleLog == null) subtitleLog = new LogUtil(room, timePrefixName + "弹幕日志.log");
+                if (chatLog == null) chatLog = new LogUtil(room, timePrefixName + "聊天弹幕.log");
             } catch (IOException e) {
                 log.error("弹幕日志生成失败！", e);
             }
@@ -135,6 +139,15 @@ public class DouYinSubtitleService {
             }
         });
 
+        webcast.setSocketListener(new SocketListener() {
+            @Override
+            public void onOpen(WebSocket ws, Response response) {
+                subtitleLog.log(room.getRoomKey() + "-" + room.getNickname() + " 直播弹幕连接成功！");
+                if (startTime == null) {
+                    startTime = System.currentTimeMillis();
+                }
+            }
+        });
         webcast.start();
 //        log.info("开启弹幕日志记录!{}", subtitleLog.getLogPath());
     }

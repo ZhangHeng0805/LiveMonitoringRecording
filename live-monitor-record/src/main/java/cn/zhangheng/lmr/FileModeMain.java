@@ -92,6 +92,11 @@ public class FileModeMain {
             cpolarToolStarter.setDelayedSec(2);
             starterManager.addStarter(cpolarToolStarter);
             starterManager.startAllServer();//启动服务
+            //浏览器每天低峰重启一次，清理 Playwright 累积的上下文和临时文件
+            PlaywrightBrowserFactory.startDailyRestartScheduler(
+                    setting.isBrowserDailyRestartEnabled(),
+                    setting.getBrowserDailyRestartCron(),
+                    setting.getBrowserDailyRestartTime());
 
             int maxMonitorThreads = setting.getMaxMonitorThreads();
             ThreadPool = new ThreadPoolExecutor(

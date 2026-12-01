@@ -3,6 +3,8 @@ package cn.zhangheng.common.task;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.common.jmx.JmxOperation;
 import cn.zhangheng.common.jmx.JmxRegisterUtil;
+import cn.zhangheng.common.policy.count.CountPolicy;
+import cn.zhangheng.common.policy.count.FixedCountPolicy;
 import com.zhangheng.util.TimeUtil;
 import lombok.Getter;
 import org.slf4j.Logger;
@@ -11,12 +13,19 @@ import org.slf4j.LoggerFactory;
 import javax.management.ObjectName;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
+ * 异步任务队列，支持优先级、重试和监控指标。
+ *
+ * <p>重试间隔由 {@link CountPolicy} 生成。由于策略是有状态的，构造时传入的是策略工厂，
+ * 每个任务提交时会创建一个独立策略，避免多个任务共享同一套递增序列。</p>
+ *
  * @author: ZhangHeng
  * @email: zhangheng_0805@163.com
  * @date: 2025/07/21 星期一 10:14
@@ -37,9 +46,8 @@ public class AsyncTaskQueue {
     @Getter
     @JmxAttribute(desc = "最大重试次数")
     private final int maxRetryTimes;
-    @Getter
-    @JmxAttribute(desc = "重试间隔时间")
-    private final long retryIntervalMs;
+    private final Supplier<CountPolicy> retryPolicyFactory;
+    private final TimeUnit retryTimeUnit;
 
     // ========== 线程池核心组件 ==========
     private final PriorityBlockingQueue<Runnable> taskQueue;
@@ -75,18 +83,27 @@ public class AsyncTaskQueue {
         this(corePoolSize, queueCapacity, 0, 0, "async-task-thread");
     }
 
-    // 构造器2：自定义重试参数
-    public AsyncTaskQueue(int corePoolSize, int queueCapacity, int maxRetryTimes, long retryIntervalMs, String taskName) {
+    // 构造器 2：固定重试间隔，兼容原有用法，单位毫秒
+    public AsyncTaskQueue(int corePoolSize, int queueCapacity, int maxRetryTimes,
+                          long retryInterval, String taskName) {
+        this(corePoolSize, queueCapacity, maxRetryTimes,
+                fixedRetryPolicy(retryInterval), TimeUnit.MILLISECONDS, taskName);
+    }
+
+    // 构造器 3：自定义重试策略
+    public AsyncTaskQueue(int corePoolSize, int queueCapacity, int maxRetryTimes,
+                          Supplier<CountPolicy> retryPolicyFactory, TimeUnit retryTimeUnit,
+                          String taskName) {
         // 参数校验
         if (corePoolSize <= 0) throw new IllegalArgumentException("核心线程必须>0");
         if (queueCapacity <= 0) throw new IllegalArgumentException("队列容量必须>0");
         if (maxRetryTimes < 0) throw new IllegalArgumentException("重试次数不能为负数");
-        if (retryIntervalMs < 0) throw new IllegalArgumentException("重试间隔不能为负数");
 
         this.corePoolSize = corePoolSize;
         this.queueCapacity = queueCapacity;
         this.maxRetryTimes = maxRetryTimes;
-        this.retryIntervalMs = retryIntervalMs;
+        this.retryPolicyFactory = Objects.requireNonNull(retryPolicyFactory, "retryPolicyFactory 不能为空");
+        this.retryTimeUnit = Objects.requireNonNull(retryTimeUnit, "retryTimeUnit 不能为空");
         this.isRunning = new AtomicBoolean(false);
         // 初始化比较器，泛型锁定Runnable，强转取PriorityTask
         Comparator<Runnable> priorityComparator = Comparator
@@ -127,11 +144,17 @@ public class AsyncTaskQueue {
         registerMBean(taskName);
     }
 
+    private static Supplier<CountPolicy> fixedRetryPolicy(long retryInterval) {
+        if (retryInterval < 0) throw new IllegalArgumentException("重试间隔不能为负数");
+        return () -> new FixedCountPolicy(retryInterval);
+    }
+
     //--------------------------------------------------------------------------
     // 启动,关闭
     public void start() {
         if (isRunning.compareAndSet(false, true)) {
-            log.info("异步任务队列启动，核心线程:{},队列容量:{},最大重试:{}", corePoolSize, queueCapacity, maxRetryTimes);
+            log.info("异步任务队列启动，核心线程:{},队列容量:{},最大重试:{},重试时间单位:{}",
+                    corePoolSize, queueCapacity, maxRetryTimes, retryTimeUnit);
         }
     }
 
@@ -169,7 +192,14 @@ public class AsyncTaskQueue {
     }
 
     public <T> void submit(Task<T> task, TaskCallback<T> callback, int priority) {
-        submit(task, callback, priority, 0);
+        if (!isRunning.get()) {
+            throw new IllegalStateException("队列未启动，请先start()");
+        }
+        if (task == null) {
+            throw new IllegalArgumentException("task不能为null");
+        }
+        CountPolicy retryPolicy = maxRetryTimes > 0 ? newRetryPolicy() : null;
+        submit(task, callback, priority, 0, retryPolicy);
     }
 
     /**
@@ -179,8 +209,10 @@ public class AsyncTaskQueue {
      * @param callback     回调
      * @param priority     优先级 数字越大越优先
      * @param currentRetry 内部递归重试计数，外部传0
+     * @param retryPolicy  当前任务独立的重试间隔策略；不重试时为 null
      */
-    private <T> void submit(Task<T> task, TaskCallback<T> callback, int priority, int currentRetry) {
+    private <T> void submit(Task<T> task, TaskCallback<T> callback, int priority,
+                            int currentRetry, CountPolicy retryPolicy) {
         if (!isRunning.get()) {
             throw new IllegalStateException("队列未启动，请先start()");
         }
@@ -188,10 +220,18 @@ public class AsyncTaskQueue {
             throw new IllegalArgumentException("task不能为null");
         }
 
-        PriorityTask<T> priorityTask = new PriorityTask<>(task, callback, priority, currentRetry);
+        PriorityTask<T> priorityTask = new PriorityTask<>(task, callback, priority, currentRetry, retryPolicy);
         totalTaskCount.incrementAndGet(); // 总任务计数+1
 
         executorService.execute(priorityTask);
+    }
+
+    private CountPolicy newRetryPolicy() {
+        CountPolicy policy = retryPolicyFactory.get();
+        if (policy == null) {
+            throw new IllegalStateException("retryPolicyFactory 不能返回 null");
+        }
+        return policy;
     }
 
     //--------------------------------------------------------------------------
@@ -233,6 +273,11 @@ public class AsyncTaskQueue {
         return executorService.isTerminated();
     }
 
+    @JmxAttribute(desc = "重试时间单位")
+    public String getRetryTimeUnit() {
+        return retryTimeUnit.name();
+    }
+
     //--------------------------------------------------------------------------
     // JMX MBean 注册
     private void registerMBean(String name) {
@@ -263,12 +308,15 @@ public class AsyncTaskQueue {
         final int priority;//优先级，越大越高
         @Getter
         final int currentRetry;
+        final CountPolicy retryPolicy;
 
-        PriorityTask(Task<T> task, TaskCallback<T> callback, int priority, int currentRetry) {
+        PriorityTask(Task<T> task, TaskCallback<T> callback, int priority,
+                     int currentRetry, CountPolicy retryPolicy) {
             this.task = task;
             this.callback = callback;
             this.priority = priority;
             this.currentRetry = currentRetry;
+            this.retryPolicy = retryPolicy;
         }
 
 
@@ -288,16 +336,39 @@ public class AsyncTaskQueue {
             } catch (Throwable ex) {
                 // 判断是否可以重试
                 if (currentRetry < maxRetryTimes) {
-                    log.warn("任务失败，准备重试{}次", currentRetry + 1);
+                    long retryDelay;
+                    try {
+                        retryDelay = retryPolicy.nextDelay();
+                    } catch (Throwable policyEx) {
+                        recordFail();
+                        log.error("生成重试间隔失败，任务终止", policyEx);
+                        if (callback != null) {
+                            callback.onFailure(policyEx);
+                        }
+                        return;
+                    }
+                    if (retryDelay < 0) {
+                        log.warn("重试策略返回负数间隔{}，已按0处理", retryDelay);
+                        retryDelay = 0;
+                    }
+                    log.warn("任务失败，准备第{}次重试，间隔{} {}",
+                            currentRetry + 1, retryDelay, retryTimeUnit);
                     // 间隔等待后重新入队
-                    if (retryIntervalMs > 0) {
+                    if (retryDelay > 0) {
                         try {
-                            Thread.sleep(retryIntervalMs);
-                        } catch (InterruptedException ignored) {
+                            retryTimeUnit.sleep(retryDelay);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            recordFail();
+                            log.warn("任务重试等待被中断，停止重试");
+                            if (callback != null) {
+                                callback.onFailure(ex);
+                            }
+                            return;
                         }
                     }
-                    // 重新提交重试任务
-                    submit(task, callback, priority, currentRetry + 1);
+                    // 重新提交重试任务，沿用当前任务的策略实例
+                    submit(task, callback, priority, currentRetry + 1, retryPolicy);
                 } else {
                     recordFail();
                     log.error("任务重试次数耗尽({})，最终失败", maxRetryTimes, ex);

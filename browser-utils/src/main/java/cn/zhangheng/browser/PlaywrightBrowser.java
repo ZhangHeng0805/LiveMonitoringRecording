@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @version: 1.0
  * @description: 使用真实浏览器发起请求
  */
+@Deprecated
 public class PlaywrightBrowser implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(PlaywrightBrowser.class);
     // 重量级资源，volatile确保多线程可见性

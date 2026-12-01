@@ -22,6 +22,11 @@ record.openSubtitle=true
 
 # 监听间隔（秒，最小 10）
 monitor.delayIntervalSec=30
+# 浏览器每日低峰重启：到点关闭并重建 Chromium，清理 BrowserContext 和临时文件（默认凌晨 04:00）
+monitor.browser.dailyRestartEnabled=true
+monitor.browser.dailyRestartTime=04:00
+# 可选：Quartz 风格 Cron 表达式，配置后优先于 dailyRestartTime；0 0 4 * * ? 表示每天 04:00
+#monitor.browser.dailyRestartCron=0 0 4 * * ?
 
 # 激活凭证：把 xxxr-activation.lic 放到本目录后重启即可
 activation.filePath=xxxr-activation.lic

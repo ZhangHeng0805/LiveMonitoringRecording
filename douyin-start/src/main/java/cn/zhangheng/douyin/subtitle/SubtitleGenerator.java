@@ -10,7 +10,7 @@ package cn.zhangheng.douyin.subtitle;
  */
 
 
-import com.zhangheng.file.FileUtil;
+import lombok.Setter;
 
 import java.io.*;
 import java.time.LocalDateTime;
@@ -25,6 +25,8 @@ public abstract class SubtitleGenerator {
     protected static final DateTimeFormatter LOG_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     protected final int subtitleDurationSec;
     protected final String inputPath, outputPath, baseStartTime;
+    @Setter
+    private int delaySec = 3;
 
     protected SubtitleGenerator(int subtitleDurationSec, String inputPath, String outputPath, String baseStartTime) {
         this.subtitleDurationSec = subtitleDurationSec;
@@ -35,7 +37,7 @@ public abstract class SubtitleGenerator {
 
 
     public void generate() throws IOException {
-        LocalDateTime baseTime = LocalDateTime.parse(baseStartTime, START_TIME_FORMAT).minusSeconds(3);//有延迟
+        LocalDateTime baseTime = LocalDateTime.parse(baseStartTime, START_TIME_FORMAT).minusSeconds(delaySec);//有延迟
 
         // 按【秒】分组存储弹幕，TreeMap自动排序
         TreeMap<Long, List<String>> secondGroupMap = new TreeMap<>();
@@ -83,7 +85,7 @@ public abstract class SubtitleGenerator {
 
     protected abstract void writeSubtitle(TreeMap<Long, List<String>> secondGroupMap, BufferedWriter bw) throws IOException;
 
-    protected String formatMsToSrt(long millis,String format){
+    protected String formatMsToSrt(long millis, String format) {
         long hours = millis / 3600000;
         long minutes = (millis % 3600000) / 60000;
         long seconds = (millis % 60000) / 1000;

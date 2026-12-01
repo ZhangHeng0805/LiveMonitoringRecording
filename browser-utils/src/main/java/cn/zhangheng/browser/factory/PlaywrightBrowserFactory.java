@@ -2,8 +2,10 @@ package cn.zhangheng.browser.factory;
 
 import cn.hutool.cache.CacheUtil;
 import cn.hutool.cache.impl.TimedCache;
+import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.browser.bean.BrowserContent;
 import cn.zhangheng.browser.util.BrowserUtil;
+import cn.zhangheng.common.cron.CronTask;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.common.jmx.JmxOperation;
 import cn.zhangheng.common.jmx.JmxRegisterUtil;
@@ -18,7 +20,11 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.management.MalformedObjectNameException;
+import java.text.ParseException;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +67,11 @@ public class PlaywrightBrowserFactory {
     private static final Object IDLE_LOCK = new Object();
     private static ScheduledExecutorService idleScheduler;
     private static ScheduledFuture<?> idleCloseTask;
+    // 每日低峰重启浏览器：固定时间关闭 BrowserContext/Chromium 后立即重建
+    private static final DateTimeFormatter DAILY_RESTART_FORMAT = DateTimeFormatter.ofPattern("H:mm");
+    private static volatile CronTask dailyRestartTask;
+    private static volatile boolean dailyRestartEnabled = false;
+    private static volatile String dailyRestartExpression = null;
     //总计数
     private static final AtomicLong count = new AtomicLong(0);
     @Getter
@@ -113,6 +124,139 @@ public class PlaywrightBrowserFactory {
     @JmxOperation(desc = "设置浏览器无头模式", paramDesc = {"是否隐藏浏览器"})
     public static synchronized void setHeadless(boolean headless) {
         PlaywrightBrowserFactory.headless = headless;
+    }
+
+    /**
+     * 开启浏览器每日低峰重启（按 HH:mm 时间）。
+     *
+     * @param enabled 是否开启
+     * @param time    每天重启时间，格式 H:mm 或 HH:mm
+     */
+    public static void startDailyRestartScheduler(boolean enabled, String time) {
+        startDailyRestartScheduler(enabled, null, time);
+    }
+
+    /**
+     * 开启浏览器每日低峰重启。
+     * 优先使用 cronExpression；未配置时用 time 生成“每天 HH:mm”的表达式。
+     * 到点后检查浏览器状态：运行中则关闭并重建 Chromium；
+     * 未运行则销毁 Playwright/Chromium 残留资源，不额外拉起浏览器。
+     * 用于清理 Playwright 长时间运行累积的上下文、临时文件和页面状态。
+     *
+     * @param enabled        是否开启
+     * @param cronExpression Quartz 风格 Cron 表达式，可为空
+     * @param time           未配置 Cron 时的每天重启时间，格式 H:mm 或 HH:mm
+     */
+    public static synchronized void startDailyRestartScheduler(boolean enabled, String cronExpression, String time) {
+        stopDailyRestartScheduler();
+        if (!enabled) {
+            log.info("浏览器每日低峰重启已关闭");
+            return;
+        }
+        String expression = StrUtil.isNotBlank(cronExpression) ? cronExpression.trim() : toDailyCron(time);
+        if (StrUtil.isBlank(expression)) {
+            log.warn("浏览器每日低峰重启表达式为空，未启动调度");
+            return;
+        }
+        final String expr = expression;
+        try {
+            CronTask task = new CronTask("browser-daily-restart", expr, () -> {
+                if (isRunning()) {
+                    log.info("开始每日低峰重启浏览器（cron: {}）", expr);
+                    try {
+                        restart();
+                        log.info("每日低峰浏览器重启完成");
+                    } catch (Throwable e) {
+                        log.error("每日低峰浏览器重启失败", e);
+                    }
+                } else {
+                    log.info("每日低峰重启检查：浏览器当前未运行，销毁 Playwright/Chromium 残留进程（cron: {}）", expr);
+                    try {
+                        destroy();
+                        log.info("每日低峰重启检查：残留浏览器进程已销毁");
+                    } catch (Throwable e) {
+                        log.error("每日低峰重启检查：销毁残留浏览器进程失败", e);
+                    }
+                }
+            });
+            task.start();
+            if (!task.isRunning()) {
+                task.stop();
+                log.warn("浏览器每日低峰重启 Cron 表达式没有下一次触发时间：{}", expr);
+                return;
+            }
+            dailyRestartTask = task;
+            dailyRestartEnabled = true;
+            dailyRestartExpression = expr;
+            Date next = task.getNextFireTime();
+            log.info("浏览器每日低峰重启已开启：表达式 {}，下次 {}", expr,
+                    next == null ? "未知" : TimeUtil.toTime(next.getTime()));
+        } catch (ParseException e) {
+            dailyRestartEnabled = false;
+            dailyRestartExpression = null;
+            log.warn("浏览器每日低峰重启 Cron 表达式无效：{}", expr, e);
+        }
+    }
+
+    /**
+     * 停止浏览器每日低峰重启调度（不会关闭当前浏览器）。
+     */
+    public static synchronized void stopDailyRestartScheduler() {
+        boolean wasEnabled = dailyRestartEnabled;
+        CronTask task = dailyRestartTask;
+        dailyRestartTask = null;
+        dailyRestartEnabled = false;
+        dailyRestartExpression = null;
+        if (task != null) {
+            task.stop();
+        }
+        if (wasEnabled) {
+            log.info("浏览器每日低峰重启调度已停止");
+        }
+    }
+
+    private static String toDailyCron(String time) {
+        if (StrUtil.isBlank(time)) {
+            log.warn("浏览器每日低峰重启时间未配置，默认使用 04:00");
+            time = "04:00";
+        }
+        try {
+            LocalTime target = LocalTime.parse(time.trim(), DAILY_RESTART_FORMAT);
+            return String.format("0 %d %d * * ?", target.getMinute(), target.getHour());
+        } catch (Exception e) {
+            log.warn("浏览器每日低峰重启时间配置无效：{}，应为 HH:mm，例如 04:00", time);
+            return null;
+        }
+    }
+
+    @JmxAttribute(name = "dailyRestartEnabled", desc = "是否开启浏览器每日低峰重启")
+    public static boolean isDailyRestartEnabled() {
+        return dailyRestartEnabled;
+    }
+
+    @JmxAttribute(name = "dailyRestartCron", desc = "浏览器每日低峰重启Cron表达式")
+    public static String getDailyRestartCron() {
+        return dailyRestartExpression;
+    }
+
+    @JmxAttribute(name = "nextDailyRestartTime", desc = "下次浏览器每日低峰重启时间")
+    public static String getNextDailyRestartTime() {
+        CronTask task = dailyRestartTask;
+        Date next = task == null ? null : task.getNextFireTime();
+        return next == null ? null : TimeUtil.toTime(next.getTime());
+    }
+
+    @JmxAttribute(name = "dailyRestartCount", desc = "浏览器每日低峰重启触发次数")
+    public static long getDailyRestartCount() {
+        CronTask task = dailyRestartTask;
+        return task == null ? 0L : task.getTriggerCount();
+    }
+
+    @JmxAttribute(name = "lastDailyRestartTime", desc = "浏览器每日低峰重启最近触发时间")
+    public static String getLastDailyRestartTime() {
+        CronTask task = dailyRestartTask;
+        Date last = task == null ? null : task.getLastFireTime();
+        return last == null ? null : TimeUtil.toTime(last.getTime());
     }
 
     @JmxAttribute(name = "count", desc = "总请求次数")
@@ -435,8 +579,8 @@ public class PlaywrightBrowserFactory {
             } finally {
                 playwright = null; // 标记为null
             }
+            log.info("销毁Chromium浏览器进程");
         }
-        log.info("销毁Chromium浏览器进程");
     }
 
     /**
@@ -487,6 +631,11 @@ public class PlaywrightBrowserFactory {
         data.put("idleCloseRemainSec",
                 idleCloseAtMs > 0 ? Math.max(0, (idleCloseAtMs - System.currentTimeMillis()) / 1000) : 0);
         data.put("idleCloseDelaySec", BROWSER_IDLE_DELAY_MS / 1000);
+        data.put("dailyRestartEnabled", dailyRestartEnabled);
+        data.put("dailyRestartCron", dailyRestartExpression);
+        data.put("nextDailyRestartTime", getNextDailyRestartTime());
+        data.put("dailyRestartCount", getDailyRestartCount());
+        data.put("lastDailyRestartTime", getLastDailyRestartTime());
         data.put("playwrightVersion", isDesensitize ? "***" : playwrightVersion());
         data.put("chromiumPath", isDesensitize ? "***" : chromiumExecutablePath());
         return data;

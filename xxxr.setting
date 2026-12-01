@@ -33,6 +33,11 @@ record.openSubtitle=true
 monitor.delayIntervalSec=30
 #是否隐藏监听浏览器
 #monitor.browser.headless=false
+#浏览器每日低峰重启：凌晨自动关闭并重建 Chromium，清理累积的 BrowserContext/临时文件
+monitor.browser.dailyRestartEnabled=true
+monitor.browser.dailyRestartTime=04:00
+#可选：Quartz 风格 Cron 表达式，配置后优先于 dailyRestartTime；0 0 4 * * ? 表示每天04:00
+#monitor.browser.dailyRestartCron=0 0 4 * * ?
 #直播开始时触发的快捷键(小写，多个组合之间逗号分割，例：alt+tab,ctrl+s)
 living.start.shortcut=
 #直播结束时触发的快捷键

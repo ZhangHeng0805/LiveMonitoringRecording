@@ -160,6 +160,31 @@ public class Setting {
     private volatile Boolean browserHeadless;
 
     /**
+     * 浏览器每日低峰重启：关闭所有 BrowserContext 并重启 Chromium，
+     * 避免长时间运行后上下文、临时文件和页面状态累积。
+     */
+    @JmxAttribute(desc = "浏览器每日低峰重启")
+    @PropertyValue("monitor.browser.dailyRestartEnabled")
+    private boolean browserDailyRestartEnabled = true;
+
+    /**
+     * 浏览器每日低峰重启时间，格式 HH:mm（24 小时制），默认凌晨 04:00。
+     */
+    @JmxAttribute(desc = "浏览器每日低峰重启时间(HH:mm)")
+    @PropertyValue(value = "monitor.browser.dailyRestartTime",
+            regex = "^([01]?[0-9]|2[0-3]):[0-5][0-9]$", regexMessage = "格式必须为 HH:mm，例如 04:00")
+    private String browserDailyRestartTime = "04:00";
+
+    /**
+     * 浏览器每日低峰重启的 Cron 表达式（Quartz 风格，6 或 7 段）。
+     * 配置后优先于 dailyRestartTime；例如 {@code 0 0 4 * * ?} 表示每天 04:00:00。
+     * 不配置时按 dailyRestartTime 生成每天一次的表达式。
+     */
+    @JmxAttribute(desc = "浏览器每日低峰重启Cron表达式")
+    @PropertyValue("monitor.browser.dailyRestartCron")
+    private String browserDailyRestartCron;
+
+    /**
      * 监听间隔延时（秒）
      */
     @JmxAttribute(desc = "监听间隔延时（秒）")

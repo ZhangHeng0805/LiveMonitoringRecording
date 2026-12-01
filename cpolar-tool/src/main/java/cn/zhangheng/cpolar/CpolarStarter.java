@@ -3,6 +3,8 @@ package cn.zhangheng.cpolar;
 import cn.hutool.core.map.MapUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import cn.zhangheng.common.cron.CronTask;
+import cn.zhangheng.common.policy.count.ExponentialCountPolicy;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.common.task.AsyncTaskQueue;
 import cn.zhangheng.common.task.TaskCallback;
@@ -26,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.text.ParseException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -55,6 +58,7 @@ public class CpolarStarter {
     private volatile long updateGitTime;
     // 单独业务线程池执行git操作
     private AsyncTaskQueue gitTask;
+    private CronTask cronTask;
     private volatile boolean isGitRunning = false;//git操作是否正在运行
 
     public CpolarStarter() {
@@ -68,12 +72,22 @@ public class CpolarStarter {
         new CpolarStarter().start(Integer.parseInt(mapping));
     }
 
-    private void init(){
+    private void init() {
         debouncer = new Debouncer(1000);
-        gitTask = new AsyncTaskQueue(1, 10, 10, 10_000, "CpolarStarter-GitTask");
+        gitTask = new AsyncTaskQueue(1, 10, 10, () -> new ExponentialCountPolicy(5, 2, 300), TimeUnit.SECONDS, "CpolarStarter-GitTask");
         gitTask.start();
         logger = new AsyncBatchLogger(Paths.get("./logs/cpolar-run.log"));
         setting = ConfigKit.get(CpolarSetting.class, true);
+        try {
+            cronTask = new CronTask("定时更新Git", "0 0 01,12,19 * * ?", () -> {
+                if (isRunning()) {
+                    triggerGitUpload();
+                }
+            });
+            cronTask.start();
+        } catch (ParseException e) {
+            log.error("cronTask任务创建失败！{}", ThrowableUtil.getAllCauseMessage(e));
+        }
     }
 
     public void start(int port) throws RuntimeException {
@@ -116,7 +130,10 @@ public class CpolarStarter {
         if (gitTask != null) {
             gitTask.forceShutdown();
         }
-        if (debouncer!=null){
+        if (cronTask!=null){
+            cronTask.stop();
+        }
+        if (debouncer != null) {
             debouncer.destroy();
         }
         if (logger != null) {
