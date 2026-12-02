@@ -395,7 +395,7 @@ function actionRecord(roomKey, isRecord) {
     });
 }
 
-//弹幕录制操作（仅抖音支持）
+//弹幕录制操作（抖音、B 站支持）
 function actionSubtitle(roomKey, isOpen) {
     showActionBeforeModal((isOpen ? "开启弹幕录制" : "停止弹幕录制") + " · 房间 " + roomKey, (key) => {
         actionRequest("subtitle", {
@@ -548,7 +548,7 @@ function openAddRoomForm() {
                       <input type="checkbox" id="openSubtitle">
                       <div>
                         <div class="setx-toggle-name">弹幕记录</div>
-                        <div class="setx-toggle-desc">录制时同步保存直播间弹幕</div>
+                        <div class="setx-toggle-desc">录制时同步保存直播间弹幕（抖音 / B 站）</div>
                       </div>
                     </label>
                     <label class="setx-toggle">
@@ -907,7 +907,7 @@ function openRoomSettingForm(roomKey, room) {
                     <input type="checkbox" id="openSubtitle" ${setting.openSubtitle ? "checked" : ""}>
                     <div>
                       <div class="setx-toggle-name">弹幕记录</div>
-                      <div class="setx-toggle-desc">录制时同步保存直播间弹幕</div>
+                      <div class="setx-toggle-desc">录制时同步保存直播间弹幕（抖音 / B 站）</div>
                     </div>
                   </label>
                   <label class="setx-toggle">

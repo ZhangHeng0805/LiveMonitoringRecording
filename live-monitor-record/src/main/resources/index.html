@@ -843,16 +843,27 @@
         .lml-info-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: .3rem .7rem;
+            gap: .35rem .65rem;
             font-size: .72rem;
             color: var(--lml-text-2);
+        }
+
+        /* 直播中卡片：开始时间占两格，其余 4 项刚好排成两行 */
+        .lml-info-grid.is-live-stats {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: .5rem .9rem;
         }
 
         .lml-info-item {
             display: flex;
             align-items: center;
-            gap: .3rem;
+            gap: .4rem;
+            padding: .1rem 0;
             min-width: 0;
+        }
+
+        .lml-info-item-wide {
+            grid-column: span 2;
         }
 
         .lml-info-item > span {
@@ -860,6 +871,27 @@
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+        }
+
+        .lml-info-label {
+            flex: none;
+            color: var(--lml-text-3);
+        }
+
+        .lml-info-value {
+            min-width: 0;
+            margin-left: 0;
+            padding-left: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-weight: 600;
+            color: var(--lml-text);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .lml-info-value.is-like {
+            color: #ef4444;
         }
 
         .lml-info-item i {
@@ -1431,6 +1463,25 @@
             }
         }
 
+        /* 两列时封面统一固定高度，避免竖图把卡片撑高；单列恢复自适应 */
+        @media (min-width: 1081px) {
+            .lml-cover {
+                height: 6rem;
+                min-height: 0;
+            }
+
+            .lml-cover img {
+                width: 100%;
+                height: 100%;
+                max-height: none;
+                object-fit: contain;
+            }
+
+            .lml-cover-empty {
+                height: 100%;
+            }
+        }
+
         @media (max-width: 860px) {
             .lml-overview {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1442,8 +1493,19 @@
         }
 
         @media (max-width: 720px) {
+            html, body {
+                width: 100%;
+                max-width: 100%;
+                overflow-x: hidden;
+                box-sizing: border-box;
+            }
+
             body.lml-body {
                 padding: 16px 12px 0;
+            }
+
+            .lml-wrap {
+                width: 100%;
             }
 
             .lml-title {
@@ -1458,6 +1520,7 @@
 
             .lml-statusbar {
                 width: 100%;
+                box-sizing: border-box;
                 justify-content: flex-start;
                 gap: .4rem;
                 padding-right: .35rem;
@@ -1528,6 +1591,12 @@
                 flex-direction: column;
             }
 
+            /* 手机端单列卡片，避免两张窄卡把统计项挤成一团 */
+            .lml-grid {
+                grid-template-columns: minmax(0, 1fr);
+                gap: .85rem;
+            }
+
             .lml-cover {
                 width: 100%;
                 height: auto;
@@ -1541,10 +1610,21 @@
 
             .lml-info-grid {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: .5rem .8rem;
+            }
+
+            .lml-info-grid.is-live-stats {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: .5rem .85rem;
+            }
+
+            .lml-info-item-wide {
+                grid-column: 1 / -1;
             }
 
             .lml-record-grid {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: .35rem .7rem;
             }
 
             /* 移动端按钮两列排布：整行铺满会出现「设置」独占一行的怪样子 */
@@ -1602,6 +1682,16 @@
             .lml-card-body {
                 padding: .7rem .75rem .8rem;
             }
+
+            .lml-chips {
+                width: 100%;
+            }
+
+            .lml-chip {
+                max-width: 100%;
+                white-space: normal;
+                overflow-wrap: anywhere;
+            }
         }
     </style>
 
@@ -1609,11 +1699,11 @@
     <script src="js/mainURL.js"></script>
     <script src="js/ui.js?v=3.7.5"></script>
     <script src="js/util.js?v=3.7.26"></script>
-    <script src="js/index.js?v=3.7.5"></script>
-    <script src="js/RoomAction.js?v=3.7.26"></script>
+    <script src="js/index.js?v=3.7.30"></script>
+    <script src="js/RoomAction.js?v=3.7.27"></script>
     <script src="js/DouYinModel.js"></script>
-    <script src="js/BiliBiliModel.js"></script>
-    <script src="js/FileResourceSelect.js"></script>
+    <script src="js/BiliBiliModel.js?v=3.7.28"></script>
+    <script src="js/FileResourceSelect.js?v=3.7.30"></script>
     <script src="js/client-info.js"></script>
     <script src="js/RoomRecycle.js?v=3.7.5"></script>
     <!-- 带版本参数，避免浏览器缓存旧脚本导致组件面板/徽标不更新 -->

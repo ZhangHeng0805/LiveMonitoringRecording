@@ -56,6 +56,15 @@ public class DouYinRoom extends Room {
         super(id);
     }
 
+    /**
+     * 与 B 站统一的最高在线字段：取本次直播 counter 里的峰值。
+     */
+    @JmxAttribute(desc = "最高在线人数")
+    public long getMaxOnlineCount() {
+        DouYinRoomCounter c = getCounter();
+        return c == null ? 0 : c.getMaxOnlineUsers();
+    }
+
     @Override
     public void initSetting(Setting setting) {
         String cookie = Setting.parseCookie(setting.getCookieDouYin());

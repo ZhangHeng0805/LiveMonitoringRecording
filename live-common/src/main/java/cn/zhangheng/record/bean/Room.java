@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -68,6 +69,10 @@ public abstract class Room {
     @JmxAttribute(desc = "直播流地址")
     //直播流不同清晰度地址（由高到低排序）
     protected Map<String, String> streams;
+
+    @JmxAttribute(desc = "在线播放流地址")
+    // 浏览器在线播放专用流：B 站需要 AVC FLV，录制流仍可用 HEVC
+    protected Map<String, String> playStreams;
 
     @JmxAttribute(desc = "直播间cookie")
     private String cookie;
@@ -162,6 +167,17 @@ public abstract class Room {
     }
 
     /**
+     * 浏览器在线播放用流：平台有单独播放流时优先，否则退回最高画质。
+     */
+    public String getPlayFlvUrl() {
+        Map<String, String> playStreams = getPlayStreams();
+        if (playStreams != null && !playStreams.isEmpty()) {
+            return playStreams.entrySet().iterator().next().getValue();
+        }
+        return getHighestFlvUrl();
+    }
+
+    /**
      * 录制画质对应的档位下标：最高取第一档，最低取最后一档，中等取中间档（偶数档时偏下）
      */
     public static int qualityIndex(int size, RecordQuality quality) {
@@ -214,6 +230,26 @@ public abstract class Room {
         return header;
     }
 
+    /**
+     * 录制/拉流专用请求头。
+     * 录制请求直接打 CDN，不需要登录 Cookie；过长的 Cookie 还可能被 FFmpeg 或 CDN 拒绝，
+     * 因此这里去掉超长 Cookie，并清理换行等非法头内容。子类可按平台进一步精简。
+     */
+    public Map<String, String> getRecordRequestHead() {
+        Map<String, String> header = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : getRequestHead().entrySet()) {
+            String key = entry.getKey();
+            String value = entry.getValue();
+            if (StrUtil.isBlank(value)) continue;
+            if ("Cookie".equalsIgnoreCase(key) && value.length() > 4000) continue;
+            // HTTP 头不允许换行，复制 Cookie 时很容易带进来
+            value = value.replace("\r", "").replace("\n", "").trim();
+            if (StrUtil.isBlank(value)) continue;
+            header.put(key, value);
+        }
+        return header;
+    }
+
     public String getRoomKey() {
         return platform.name() + "-" + id;
     }
@@ -227,6 +263,7 @@ public abstract class Room {
         setCover(null);
         setAvatar(null);
         setStreams(null);
+        setPlayStreams(null);
         setTitle(null);
         setNickname(null);
         setLiving(false);

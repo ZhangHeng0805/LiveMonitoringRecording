@@ -1,4 +1,22 @@
-package cn.zhangheng.douyin.subtitle;
+package cn.zhangheng.record.subtitle;
+
+import lombok.Setter;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
 
 /**
  * @author: ZhangHeng
@@ -8,18 +26,6 @@ package cn.zhangheng.douyin.subtitle;
  * @description: 高性能弹幕字幕生成器（支持百万级日志，低内存占用）
  * 功能：同秒弹幕自动堆叠 + 流式处理 + 无内存溢出
  */
-
-
-import lombok.Setter;
-
-import java.io.*;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.TreeMap;
-
 public abstract class SubtitleGenerator {
     protected static final DateTimeFormatter START_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm-ss");
     protected static final DateTimeFormatter LOG_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -27,6 +33,11 @@ public abstract class SubtitleGenerator {
     protected final String inputPath, outputPath, baseStartTime;
     @Setter
     private int delaySec = 3;
+    /**
+     * 日志和字幕统一使用 UTF-8，避免中文日志在 Windows 默认编码下乱码。
+     */
+    @Setter
+    private Charset charset = StandardCharsets.UTF_8;
 
     protected SubtitleGenerator(int subtitleDurationSec, String inputPath, String outputPath, String baseStartTime) {
         this.subtitleDurationSec = subtitleDurationSec;
@@ -35,7 +46,6 @@ public abstract class SubtitleGenerator {
         this.baseStartTime = baseStartTime;
     }
 
-
     public void generate() throws IOException {
         LocalDateTime baseTime = LocalDateTime.parse(baseStartTime, START_TIME_FORMAT).minusSeconds(delaySec);//有延迟
 
@@ -43,15 +53,16 @@ public abstract class SubtitleGenerator {
         TreeMap<Long, List<String>> secondGroupMap = new TreeMap<>();
 
         // 流式读取大文件，不会OOM
-        // 1MB 缓冲
-//        int bufferSize = 1024 * 1024;
-        try (BufferedReader br = new BufferedReader(new FileReader(inputPath));
-             BufferedWriter bw = new BufferedWriter(new FileWriter(outputPath))) {
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(inputPath), charset));
+             BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(outputPath), charset))) {
 
             String line;
             while ((line = br.readLine()) != null) {
                 try {
                     // 1. 解析日志时间（只取前19位）
+                    if (line.length() < 19) {
+                        continue;
+                    }
                     String timeStr = line.substring(0, 19);
                     LocalDateTime logTime = LocalDateTime.parse(timeStr, LOG_TIME_FORMAT);
 
@@ -70,8 +81,7 @@ public abstract class SubtitleGenerator {
                     if (content.isEmpty()) continue;
 
                     // 4. 按秒分组（同秒弹幕放一起）
-                    List<String> group = secondGroupMap.computeIfAbsent(offsetSecond, k -> new ArrayList<>());
-                    group.add(content);
+                    secondGroupMap.computeIfAbsent(offsetSecond, k -> new ArrayList<>()).add(content);
 
                 } catch (Exception ignored) {
                     // 解析失败直接跳过，不影响整体
@@ -79,8 +89,6 @@ public abstract class SubtitleGenerator {
             }
             writeSubtitle(secondGroupMap, bw);
         }
-
-        System.out.println("✅ 字幕生成完成：" + outputPath);
     }
 
     protected abstract void writeSubtitle(TreeMap<Long, List<String>> secondGroupMap, BufferedWriter bw) throws IOException;

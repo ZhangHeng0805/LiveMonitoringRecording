@@ -106,8 +106,9 @@ public class ApiHandler extends AnnotationHandler {
             map.put("status", main.getMonitorMain().getStatus());
             map.put("room-status", main.getMonitorMain().getRoomMonitor().getState());
             Room room = main.getMonitorMain().getRoom();
-            // 弹幕录制：仅抖音支持，取运行时真实状态（弹幕连接是否在跑），供卡片显示标识与启停按钮
-            boolean subtitleSupported = room.getPlatform() != null && "DouYin".equals(room.getPlatform().name());
+            // 弹幕录制：抖音、B 站支持，取运行时真实状态（弹幕连接是否在跑），供卡片显示标识与启停按钮
+            String platform = room.getPlatform() == null ? null : room.getPlatform().name();
+            boolean subtitleSupported = "DouYin".equals(platform) || "Bili".equals(platform);
             boolean subtitleRunning = subtitleSupported && main.getMonitorMain().getRoomMonitor().getIsOpenSubtitle();
             map.put("subtitleSupported", subtitleSupported);
             map.put("isOpenSubtitle", subtitleRunning);

@@ -1446,7 +1446,9 @@
         if (urlParams.get('shared')) {
             let videoUrl;
             if (urlParams.get('shared').startsWith("http")) {
-                videoUrl = decodeURIComponent(urlParams.get('shared'));
+                // URLSearchParams 已经解码过一次，这里不能再 decodeURIComponent，
+                // 否则代理地址里的 %26 会提前变成 &，导致 url 参数被截断
+                videoUrl = urlParams.get('shared');
             } else {
                 videoUrl = atob(urlParams.get('shared'));
             }

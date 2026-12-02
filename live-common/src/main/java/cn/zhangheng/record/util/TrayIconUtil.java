@@ -11,10 +11,13 @@ import org.slf4j.LoggerFactory;
 
 import javax.imageio.ImageIO;
 import javax.swing.*;
+import javax.swing.border.AbstractBorder;
+import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.RoundRectangle2D;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,13 +35,32 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class TrayIconUtil {
     private static final Logger log = LoggerFactory.getLogger(TrayIconUtil.class);
+    /** 托盘菜单统一宽度，避免每项文字长度不同导致右侧参差不齐 */
+    private static final int MENU_WIDTH = 224;
+    private static final int MENU_ITEM_HEIGHT = 38;
+    private static final Color MENU_BG = Color.WHITE;
+    private static final Color MENU_TEXT = new Color(31, 41, 55);
+    private static final Color MENU_MUTED = new Color(100, 116, 139);
+    private static final Color MENU_HOVER = new Color(243, 247, 252);
+    private static final Color MENU_DANGER = new Color(185, 28, 28);
+    private static final Color MENU_DANGER_HOVER = new Color(255, 241, 240);
+    private static final Color MENU_ACCENT = new Color(37, 99, 235);
+    private static final Font MENU_FONT = new Font("Microsoft YaHei UI", Font.PLAIN, 14);
+    private static final Font MENU_FONT_BOLD = new Font("Microsoft YaHei UI", Font.BOLD, 14);
+    private Timer menuCloseTimer;
+
     @Getter
     private TrayIcon trayIcon;
     @Getter
     private JPopupMenu pop;//创建弹出式菜单
     @Getter
     private JMenuItem startRecordMenu, stopRecordMenu, closeMenu, openRoomMenu, playFlvVideo, openMonitorMenu, douyinVideoParseVideoMenu;
-    private JLabel titleItem;
+    private JPanel headerPanel;
+    private JLabel headerPlatform;
+    private JLabel headerName;
+    private JLabel headerBadge;
+    private volatile boolean livingStarted;
+    private volatile boolean recording;
     @Setter
     @Getter
     private ClickListener clickListener;
@@ -155,7 +177,13 @@ public class TrayIconUtil {
         ClassPathResource classPathResource = new ClassPathResource("/logo.png");
         try (InputStream inputStreamImg = classPathResource.getStream()) {
             Image iconImg = ImageIO.read(inputStreamImg);
-            this.pop = new JPopupMenu(title);// 创建弹出式菜单
+            this.pop = new TrayPopupMenu();// 创建弹出式菜单
+            pop.setLayout(new BoxLayout(pop, BoxLayout.Y_AXIS));
+            pop.setBackground(MENU_BG);
+            pop.setOpaque(true);
+            pop.setBorder(BorderFactory.createCompoundBorder(
+                    new RoundedLineBorder(new Color(214, 222, 235), 12),
+                    new EmptyBorder(7, 7, 7, 7)));
             addActionListener(pop);
             trayIcon = new TrayIcon(iconImg, title, null);
             // 右键托盘图标弹出Swing菜单
@@ -177,28 +205,37 @@ public class TrayIconUtil {
                     SwingUtilities.invokeLater(() -> {
                         // 先关闭旧的
                         pop.setVisible(false);
-                        // 在屏幕坐标弹出
-                        pop.show(null, mx - 35, my);
+                        // 菜单放在鼠标左上方，并做屏幕边界收敛，避免贴边时被截断
+                        Dimension size = pop.getPreferredSize();
+                        Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+                        int x = Math.max(screen.x + 8, Math.min(mx - size.width + 16, screen.x + screen.width - size.width - 8));
+                        int y = Math.max(screen.y + 8, Math.min(my - size.height - 4, screen.y + screen.height - size.height - 8));
+                        pop.show(null, x, y);
 
                         // 让菜单获得焦点 → 移开自动消失
                         pop.requestFocus();
-                        // 定时器检查：鼠标是否离开菜单整体区域
-                        Timer timer = new Timer(200, e -> {
+                        if (menuCloseTimer != null) {
+                            menuCloseTimer.stop();
+                        }
+                        menuCloseTimer = new Timer(200, event -> {
                             if (pop.isVisible()) {
                                 Point mouse = MouseInfo.getPointerInfo().getLocation();
                                 Rectangle bounds = pop.getBounds();
                                 bounds.setLocation(pop.getLocationOnScreen());
-                                // 判断鼠标是否完全在菜单范围内
-                                if (bounds.contains(mouse)) {
+                                bounds.grow(10, 10);
+                                // 托盘图标在任务栏上，菜单通常弹在图标上方；
+                                // 鼠标还停在图标上时不能立刻关闭，否则菜单会闪一下。
+                                Rectangle iconArea = new Rectangle(point.x - 26, point.y - 26, 52, 52);
+                                if (bounds.contains(mouse) || iconArea.contains(mouse)) {
                                     return;
                                 }
                             }
                             //关闭显示
                             pop.setVisible(false);
-                            ((Timer) e.getSource()).stop();
+                            ((Timer) event.getSource()).stop();
                         });
-                        timer.setRepeats(true);
-                        timer.start();
+                        menuCloseTimer.setRepeats(true);
+                        menuCloseTimer.start();
                     });
                 }
             });
@@ -306,49 +343,146 @@ public class TrayIconUtil {
     }
 
     public void setPoPTitle(String... title) {
-        String text = "<html><center>" + String.join("<br>", title) + "</center></html>";
-        if (titleItem == null) {
-            titleItem = new JLabel(text);
-            titleItem.setFont(new Font(null, Font.BOLD, 15));
-            // 关键：标签内部文字居中
-            titleItem.setHorizontalAlignment(SwingConstants.CENTER);
-            titleItem.setForeground(new Color(0, 0, 200));
-            titleItem.setBackground(new Color(130, 230, 250));
-            titleItem.setOpaque(true); // 一定要开，否则背景灰色不生效！
-            // 这里不要加 left/right 边距！
-//            titleItem.setBorder(BorderFactory.createEmptyBorder(0,0,0,0));
+        if (pop == null || title == null || title.length == 0) {
+            return;
+        }
+        if (headerPanel == null) {
+            headerPanel = createHeaderPanel();
+            pop.add(headerPanel, 0);
+            pop.add(Box.createVerticalStrut(4), 1);
+        }
+        String platform = title.length > 1 ? title[0] : "";
+        String name = title.length > 1 ? title[1] : title[0];
+        // 常驻入口的第二个参数是操作提示，不适合作为标题
+        if (name != null && name.startsWith("右键")) {
+            platform = title[0];
+            name = "控制面板";
+        }
+        if (title.length > 2) {
+            StringBuilder extra = new StringBuilder(name);
+            for (int i = 2; i < title.length; i++) {
+                extra.append(" · ").append(title[i]);
+            }
+            name = extra.toString();
+        }
+        headerPlatform.setText(platform == null ? "" : platform.trim());
+        headerPlatform.setVisible(headerPlatform.getText().length() > 0);
+        headerName.setText(ellipsis(name == null ? "" : name.trim(), 10));
+        headerName.setToolTipText(name);
+        updateHeaderBadge();
+        pop.revalidate();
+        pop.repaint();
+    }
 
-            pop.add(titleItem, 0);
-            pop.add(new JPopupMenu.Separator(), 1);
+    private JPanel createHeaderPanel() {
+        JPanel header = new JPanel(new BorderLayout(0, 2)) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                GradientPaint paint = new GradientPaint(0, 0, new Color(17, 24, 39), getWidth(), getHeight(), new Color(30, 64, 175));
+                g2.setPaint(paint);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+                g2.setColor(new Color(96, 165, 250, 120));
+                g2.fillRoundRect(0, 0, 3, getHeight(), 3, 3);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        header.setOpaque(false);
+        header.setBorder(new EmptyBorder(11, 14, 11, 12));
+        header.setPreferredSize(new Dimension(MENU_WIDTH - 4, 64));
+        header.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+        header.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JPanel textPanel = new JPanel();
+        textPanel.setOpaque(false);
+        textPanel.setLayout(new BoxLayout(textPanel, BoxLayout.Y_AXIS));
+
+        headerPlatform = new JLabel();
+        headerPlatform.setFont(new Font("Microsoft YaHei UI", Font.BOLD, 11));
+        headerPlatform.setForeground(new Color(147, 197, 253));
+        headerPlatform.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        headerName = new JLabel();
+        headerName.setFont(new Font("Microsoft YaHei UI", Font.BOLD, 16));
+        headerName.setForeground(Color.WHITE);
+        headerName.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        textPanel.add(headerPlatform);
+        textPanel.add(Box.createVerticalStrut(3));
+        textPanel.add(headerName);
+
+        JLabel liveBadge = new JLabel("未开播");
+        headerBadge = liveBadge;
+        liveBadge.setFont(new Font("Microsoft YaHei UI", Font.BOLD, 10));
+        liveBadge.setBorder(new EmptyBorder(3, 8, 3, 8));
+        liveBadge.setOpaque(true);
+        liveBadge.setHorizontalAlignment(SwingConstants.CENTER);
+        liveBadge.setVerticalAlignment(SwingConstants.CENTER);
+        applyBadgeStyle(false, false);
+
+        JPanel badgeWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        badgeWrap.setOpaque(false);
+        badgeWrap.add(liveBadge);
+
+        header.add(textPanel, BorderLayout.CENTER);
+        header.add(badgeWrap, BorderLayout.EAST);
+        return header;
+    }
+
+    /** 右上角状态：录制中(红) > 已开播(绿) > 未开播(灰)。 */
+    private void updateHeaderBadge() {
+        if (headerBadge == null) {
+            return;
+        }
+        boolean isRecording = recording;
+        boolean isLiving = livingStarted;
+        Runnable task = () -> applyBadgeStyle(isLiving, isRecording);
+        if (SwingUtilities.isEventDispatchThread()) {
+            task.run();
         } else {
-            titleItem.setText(text);
+            SwingUtilities.invokeLater(task);
         }
     }
 
-    private JMenuItem createMenuItem(String text, Color hoverColor, Font font) {
-        JMenuItem item = new JMenuItem(text);
-        item.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 0));
-        if (font != null) {
-            item.setFont(font);
+    private void applyBadgeStyle(boolean isLiving, boolean isRecording) {
+        if (headerBadge == null) {
+            return;
         }
-        // 正常颜色（黑色）
-        Color normal = Color.BLACK;
-        item.setForeground(normal); // 默认黑色
-        // 鼠标移入 → 变红
+        if (isRecording) {
+            headerBadge.setText("录制中");
+            headerBadge.setBackground(new Color(153, 27, 27));
+            headerBadge.setForeground(new Color(254, 202, 202));
+        } else if (isLiving) {
+            headerBadge.setText("已开播");
+            headerBadge.setBackground(new Color(22, 101, 52));
+            headerBadge.setForeground(new Color(187, 247, 208));
+        } else {
+            headerBadge.setText("未开播");
+            headerBadge.setBackground(new Color(51, 65, 85));
+            headerBadge.setForeground(new Color(203, 213, 225));
+        }
+        headerBadge.setToolTipText(headerBadge.getText());
+        if (headerBadge.getParent() != null) {
+            headerBadge.getParent().revalidate();
+        }
+        headerBadge.repaint();
+    }
+
+    private String ellipsis(String text, int maxLength) {
+        if (text == null || text.length() <= maxLength) {
+            return text == null ? "" : text;
+        }
+        return text.substring(0, Math.max(1, maxLength - 1)) + "…";
+    }
+
+    private JMenuItem createMenuItem(String text, Color hoverColor, Font font) {
+        boolean danger = "退出监听".equals(text);
+        Color accent = danger ? MENU_DANGER : (hoverColor == null ? MENU_ACCENT : hoverColor);
+        TrayMenuItem item = new TrayMenuItem(text, accent, danger);
+        item.setFont(font == null ? MENU_FONT : (font.isBold() ? MENU_FONT_BOLD : MENU_FONT));
         item.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseEntered(MouseEvent e) {
-                item.setForeground(hoverColor);
-                item.setBackground(Color.LIGHT_GRAY);
-            }
-
-            // 鼠标移出 → 恢复黑色
-            @Override
-            public void mouseExited(MouseEvent e) {
-                item.setForeground(normal);
-                item.setBackground(Color.WHITE);
-            }
-
             @Override
             public void mouseClicked(MouseEvent e) {
                 pop.setVisible(false);
@@ -357,20 +491,213 @@ public class TrayIconUtil {
         return item;
     }
 
+    private JLabel createSectionLabel(String text) {
+        JLabel label = new JLabel(text);
+        label.setFont(new Font("Microsoft YaHei UI", Font.BOLD, 11));
+        label.setForeground(new Color(148, 163, 184));
+        label.setBorder(new EmptyBorder(8, 12, 4, 0));
+        label.setPreferredSize(new Dimension(MENU_WIDTH - 4, 24));
+        label.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
+        label.setMinimumSize(new Dimension(10, 24));
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return label;
+    }
+
+    private JPanel createDivider() {
+        JPanel line = new JPanel();
+        line.setBackground(new Color(238, 242, 248));
+        line.setPreferredSize(new Dimension(MENU_WIDTH - 20, 1));
+        line.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
+        line.setMinimumSize(new Dimension(10, 1));
+        line.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel wrap = new JPanel(new BorderLayout());
+        wrap.setOpaque(false);
+        wrap.setBorder(new EmptyBorder(5, 10, 5, 10));
+        wrap.add(line);
+        wrap.setAlignmentX(Component.LEFT_ALIGNMENT);
+        wrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, 11));
+        return wrap;
+    }
+
+    /**
+     * 菜单项：固定高度、圆角 hover、左侧线性小图标。
+     * 不依赖系统 LAF，避免 Windows 默认菜单的蓝色边框和灰底。
+     */
+    private class TrayMenuItem extends JMenuItem {
+        private final Color accent;
+        private final boolean danger;
+        private boolean hover;
+
+        TrayMenuItem(String text, Color accent, boolean danger) {
+            super(text);
+            this.accent = accent;
+            this.danger = danger;
+            setOpaque(false);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setForeground(danger ? MENU_DANGER : MENU_TEXT);
+            setHorizontalAlignment(SwingConstants.LEFT);
+            setIconTextGap(11);
+            setBorder(new EmptyBorder(0, 10, 0, 10));
+            setPreferredSize(new Dimension(MENU_WIDTH - 4, MENU_ITEM_HEIGHT));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, MENU_ITEM_HEIGHT));
+            setMinimumSize(new Dimension(10, MENU_ITEM_HEIGHT));
+            setAlignmentX(Component.LEFT_ALIGNMENT);
+            setIcon(new TrayVectorIcon(text, accent));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    hover = true;
+                    setForeground(danger ? MENU_DANGER : accent);
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hover = false;
+                    setForeground(danger ? MENU_DANGER : MENU_TEXT);
+                    repaint();
+                }
+            });
+            addChangeListener(e -> {
+                if (isArmed()) {
+                    hover = true;
+                } else if (!getModel().isRollover()) {
+                    hover = false;
+                }
+                repaint();
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            if (hover || getModel().isArmed() || getModel().isSelected()) {
+                g2.setColor(danger ? MENU_DANGER_HOVER : MENU_HOVER);
+                g2.fillRoundRect(3, 2, getWidth() - 6, getHeight() - 4, 9, 9);
+            }
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    }
+
+    /** 轻量矢量图标，避免给托盘菜单额外引入图片资源。 */
+    private static class TrayVectorIcon implements Icon {
+        private final String type;
+        private final Color color;
+
+        TrayVectorIcon(String type, Color color) {
+            this.type = type;
+            this.color = color;
+        }
+
+        @Override
+        public int getIconWidth() {
+            return 18;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return 18;
+        }
+
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            g2.setColor(color);
+            g2.setStroke(new BasicStroke(1.6f));
+
+            if (type.contains("监控")) {
+                g2.drawRoundRect(x + 2, y + 2, 14, 10, 4, 4);
+                g2.fillRoundRect(x + 5, y + 5, 8, 4, 3, 3);
+                g2.drawLine(x + 9, y + 12, x + 9, y + 15);
+                g2.drawLine(x + 6, y + 15, x + 12, y + 15);
+            } else if (type.contains("退出") || type.contains("停止")) {
+                g2.drawArc(x + 3, y + 2, 12, 13, 300, 300);
+                g2.drawLine(x + 9, y + 1, x + 9, y + 8);
+            } else if (type.contains("直播间")) {
+                g2.drawRoundRect(x + 2, y + 3, 12, 12, 3, 3);
+                g2.drawLine(x + 8, y + 9, x + 14, y + 3);
+                g2.drawLine(x + 10, y + 3, x + 14, y + 3);
+                g2.drawLine(x + 14, y + 3, x + 14, y + 7);
+            } else if (type.contains("FLV") || type.contains("播放")) {
+                g2.drawRoundRect(x + 2, y + 3, 14, 12, 4, 4);
+                int[] xs = {x + 7, x + 13, x + 7};
+                int[] ys = {y + 6, y + 9, y + 12};
+                g2.fillPolygon(xs, ys, 3);
+            } else if (type.contains("解析")) {
+                g2.drawRoundRect(x + 3, y + 2, 11, 14, 3, 3);
+                g2.drawLine(x + 6, y + 6, x + 11, y + 6);
+                g2.drawLine(x + 6, y + 9, x + 9, y + 9);
+                g2.drawOval(x + 9, y + 8, 7, 7);
+                g2.drawLine(x + 15, y + 14, x + 17, y + 16);
+            } else {
+                g2.drawOval(x + 4, y + 4, 10, 10);
+                g2.fillOval(x + 7, y + 7, 4, 4);
+            }
+            g2.dispose();
+        }
+    }
+
+    /** 圆角描边，覆盖系统 LAF 默认的蓝色菜单边框。 */
+    private static class RoundedLineBorder extends AbstractBorder {
+        private final Color color;
+        private final int radius;
+
+        RoundedLineBorder(Color color, int radius) {
+            this.color = color;
+            this.radius = radius;
+        }
+
+        @Override
+        public Insets getBorderInsets(Component c) {
+            return new Insets(1, 1, 1, 1);
+        }
+
+        @Override
+        public Insets getBorderInsets(Component c, Insets insets) {
+            insets.set(1, 1, 1, 1);
+            return insets;
+        }
+
+        @Override
+        public boolean isBorderOpaque() {
+            return false;
+        }
+
+        @Override
+        public void paintBorder(Component c, Graphics g, int x, int y, int width, int height) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(color);
+            g2.setStroke(new BasicStroke(1f));
+            g2.draw(new RoundRectangle2D.Float(x + 0.5f, y + 0.5f, width - 1f, height - 1f, radius, radius));
+            g2.dispose();
+        }
+    }
+
+    /** 仅供样式覆盖，菜单本身的圆角由边框负责。 */
+    private static class TrayPopupMenu extends JPopupMenu {
+    }
+
     private void addActionListener(JPopupMenu pop) {
-        Font boldFont = new Font(null, Font.BOLD, 14);
-        startRecordMenu = createMenuItem("开始录制", Color.GREEN, null);
-        stopRecordMenu = createMenuItem("停止录制", Color.ORANGE, null);
-        closeMenu = createMenuItem("退出监听", Color.RED, boldFont);
-        openRoomMenu = createMenuItem("进入直播间", Color.BLUE, null);
-        playFlvVideo = createMenuItem("FLV播放器", Color.BLUE, null);
-        openMonitorMenu = createMenuItem("监控界面", Color.BLUE, boldFont);
-        douyinVideoParseVideoMenu = createMenuItem("抖音作品解析", Color.BLUE, null);
+        startRecordMenu = createMenuItem("开始录制", MENU_ACCENT, null);
+        stopRecordMenu = createMenuItem("停止录制", new Color(234, 88, 12), null);
+        closeMenu = createMenuItem("退出监听", MENU_DANGER, MENU_FONT_BOLD);
+        openRoomMenu = createMenuItem("进入直播间", MENU_ACCENT, null);
+        playFlvVideo = createMenuItem("FLV播放器", MENU_ACCENT, null);
+        openMonitorMenu = createMenuItem("监控界面", MENU_ACCENT, MENU_FONT_BOLD);
+        douyinVideoParseVideoMenu = createMenuItem("抖音作品解析", MENU_ACCENT, null);
 
-
+        pop.add(createSectionLabel("快捷操作"));
         pop.add(openMonitorMenu);
         pop.add(closeMenu);
-        pop.addSeparator();
+        pop.add(createDivider());
+        pop.add(createSectionLabel("工具"));
         pop.add(openRoomMenu);
         pop.add(playFlvVideo);
         pop.add(douyinVideoParseVideoMenu);
@@ -447,6 +774,8 @@ public class TrayIconUtil {
 
 
     public void setStartLivingImage(boolean startLiving) {
+        livingStarted = startLiving;
+        updateHeaderBadge();
         if (startLiving) {
             setTrayIconImage("/logo-running.png");
         } else {
@@ -456,24 +785,43 @@ public class TrayIconUtil {
 
 
     public void setStartRecordStatue(Boolean startRecordStatue) {
+        recording = Boolean.TRUE.equals(startRecordStatue);
+        pop.remove(startRecordMenu);
+        pop.remove(stopRecordMenu);
         if (Boolean.TRUE.equals(startRecordStatue)) {
-            pop.remove(startRecordMenu);
-            pop.add(stopRecordMenu);
+            insertBeforeCloseMenu(stopRecordMenu);
             setTrayIconImage("/logo-recording.png");
         } else if (Boolean.FALSE.equals(startRecordStatue)) {
-            pop.remove(stopRecordMenu);
-            pop.add(startRecordMenu);
+            insertBeforeCloseMenu(startRecordMenu);
             setTrayIconImage("/logo-running.png");
+        }
+        updateHeaderBadge();
+    }
+
+    /** 录制项固定放在「快捷操作」分组内，避免追加到菜单末尾。 */
+    private void insertBeforeCloseMenu(JMenuItem item) {
+        int index = -1;
+        for (int i = 0; i < pop.getComponentCount(); i++) {
+            if (pop.getComponent(i) == closeMenu) {
+                index = i;
+                break;
+            }
+        }
+        if (index >= 0) {
+            pop.insert(item, index);
         } else {
-            pop.remove(startRecordMenu);
-            pop.remove(stopRecordMenu);
+            pop.add(item);
         }
     }
 
     public void setMenuVisible(JMenuItem item, boolean menuVisible) {
         if (item != null) {
             if (menuVisible) {
-                pop.add(item);
+                if (item == startRecordMenu || item == stopRecordMenu) {
+                    insertBeforeCloseMenu(item);
+                } else {
+                    pop.add(item);
+                }
             } else {
                 pop.remove(item);
             }

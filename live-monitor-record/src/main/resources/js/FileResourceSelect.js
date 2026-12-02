@@ -565,6 +565,7 @@ async function showFileStats(key, path, folderName) {
     <div class="frx-chart-stats">${chips.map(c => `<span class="frx-chip">${c}</span>`).join("")}</div>`;
 
   const canvas = chartDom.querySelector(".frx-canvas");
+  canvas.style.height = "";
   chartDom.querySelector(".frx-chart-back").addEventListener("click", function () {
     chartDom.hidden = true;
     if (treeDom) treeDom.hidden = false;
@@ -619,7 +620,11 @@ function drawStatsChart(canvas, state) {
   if (!series.length || !metrics.length) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cssW = Math.max(240, Math.round(canvas.getBoundingClientRect().width || 600));
-  const cssH = Math.max(160, Math.round(canvas.getBoundingClientRect().height || 260));
+  const baseCssH = Math.max(160, Math.round(canvas.getBoundingClientRect().height || 260));
+  // 指标多时适当加高，避免移动端每条分量带被压得太薄
+  const minBandH = 46;
+  const cssH = Math.max(baseCssH, Math.min(360, metrics.length * minBandH + 32));
+  if (cssH > baseCssH + 1) canvas.style.height = cssH + "px";
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
   const ctx = canvas.getContext("2d");

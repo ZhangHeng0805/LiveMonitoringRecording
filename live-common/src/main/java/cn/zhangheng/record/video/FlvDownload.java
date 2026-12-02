@@ -10,7 +10,6 @@ import lombok.Getter;
 import java.io.IOException;
 import java.nio.file.Paths;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * @author: ZhangHeng
@@ -76,10 +75,12 @@ public class FlvDownload extends FFmpegService {
                     file
             );
             if (headers != null && !headers.isEmpty()) {
-                List<String> headerList = headers.entrySet().stream().filter(h -> h.getValue().length() < 4096).map(h -> h.getKey() + ": " + h.getValue()).collect(Collectors.toList());
-                commands.add("-headers");
-                String join = String.join("\r\n", headerList);
-                commands.add("\"" + join + "\r\n\"");
+                List<String> headerList = buildHeaderList(headers);
+                if (!headerList.isEmpty()) {
+                    commands.add("-headers");
+                    String join = String.join("\r\n", headerList);
+                    commands.add("\"" + join + "\r\n\"");
+                }
             }
             commands.addAll(baseList);
             run(commands);
@@ -94,6 +95,45 @@ public class FlvDownload extends FFmpegService {
                 logUtil.close();
             }
         }
+    }
+
+    /**
+     * 组装 FFmpeg 的 -headers。
+     * Cookie 过长或带换行会直接导致请求头解析失败，所以这里做长度和字符清洗，
+     * 并给整组请求头留出上限，优先保留 UA、Referer、Origin。
+     */
+    private List<String> buildHeaderList(Map<String, String> headers) {
+        final int maxHeaderLine = 4096;
+        final int maxTotal = 3800;
+        List<Map.Entry<String, String>> entries = new ArrayList<>(headers.entrySet());
+        entries.sort((a, b) -> Integer.compare(headerPriority(a.getKey()), headerPriority(b.getKey())));
+
+        List<String> result = new ArrayList<>();
+        int total = 0;
+        for (Map.Entry<String, String> entry : entries) {
+            String key = entry.getKey();
+            String value = entry.getValue();
+            if (key == null || value == null) continue;
+            if ("Cookie".equalsIgnoreCase(key) && value.length() > 4000) continue;
+            value = value.replace("\r", "").replace("\n", "").trim();
+            if (value.isEmpty()) continue;
+            String line = key + ": " + value;
+            if (line.length() > maxHeaderLine) continue;
+            if (total + line.length() + 2 > maxTotal) continue;
+            result.add(line);
+            total += line.length() + 2;
+        }
+        return result;
+    }
+
+    private int headerPriority(String key) {
+        if ("User-Agent".equalsIgnoreCase(key)) return 0;
+        if ("Referer".equalsIgnoreCase(key)) return 1;
+        if ("Origin".equalsIgnoreCase(key)) return 2;
+        if ("Accept".equalsIgnoreCase(key)) return 3;
+        if ("Accept-Language".equalsIgnoreCase(key)) return 4;
+        if ("Cookie".equalsIgnoreCase(key)) return 10;
+        return 5;
     }
 
     @Override

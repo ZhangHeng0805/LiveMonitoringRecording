@@ -24,7 +24,7 @@ import java.util.stream.Stream;
  * 兼容三种平台写法：
  * <pre>
  * 抖音   ：2026-11-20 22:53:54 : 在线人数：129，点赞数：1023，总观看人数：649, 最高在线人数: 140
- * B站    ：2025-08-08 14:12:00 : 关注数：5924728，观看人数：35707
+ * B站    ：2025-08-08 14:12:00 : 在线人数：100，最高在线人数：115，人气：7694，点赞数：25241890
  * 快手    ：2025-08-28 23:24:29 : 粉丝数：1367.9w，点赞数：73.3w
  * </pre>
  * 数值支持千分位逗号与 万/亿/w/W/k/K 单位。
@@ -38,14 +38,16 @@ public class MonitorLogParser {
     private static final Pattern LINE_TIME = Pattern.compile("^(\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2})\\s*[:：]\\s*(.*)$");
     /** 数字：支持小数、千分位逗号与 万/亿/w/k 单位 */
     private static final String NUM = "([0-9][0-9,.]*\\s*[万wW亿kK]?)";
-    private static final Pattern P_ONLINE = Pattern.compile("在线人数[：:]\\s*" + NUM);
+    private static final Pattern P_ONLINE = Pattern.compile("(?<!最高)在线人数[：:]\\s*" + NUM);
     private static final Pattern P_LIKES = Pattern.compile("点赞数[：:]\\s*" + NUM);
     private static final Pattern P_TOTAL = Pattern.compile("总观看人数[：:]\\s*" + NUM);
     private static final Pattern P_MAX_ONLINE = Pattern.compile("最高在线人数[：:]\\s*" + NUM);
     private static final Pattern P_VIEWERS = Pattern.compile("(?<!总)观看人数[：:]\\s*" + NUM);
+    /** B站人气值（官方赛事房没有看过人数，统计日志改为记录人气） */
+    private static final Pattern P_POPULARITY = Pattern.compile("人气[：:]\\s*" + NUM);
     private static final Pattern P_FOLLOWERS = Pattern.compile("(?:关注数|粉丝数)[：:]\\s*" + NUM);
-    /** 抖音新格式：总计礼物数：829钻 */
-    private static final Pattern P_GIFTS = Pattern.compile("总计礼物数[：:]\\s*" + NUM);
+    /** B站：礼物数：12；抖音新格式：总计礼物数：829钻 */
+    private static final Pattern P_GIFTS = Pattern.compile("(?:总计)?礼物数[：:]\\s*" + NUM);
 
     /** 单次统计点，缺省字段为 null（该平台日志没这项） */
     @Data
@@ -180,6 +182,12 @@ public class MonitorLogParser {
             p.setFollowers(longOf(P_FOLLOWERS, body));
             matched = true;
         }
+        Long popularity = longOf(P_POPULARITY, body);
+        if (popularity != null) {
+            p.setViewers(popularity);
+            p.setFollowers(longOf(P_FOLLOWERS, body));
+            matched = true;
+        }
         Long likes = longOf(P_LIKES, body);
         if (likes != null && p.getLikes() == null) {
             p.setLikes(likes);
@@ -256,6 +264,8 @@ public class MonitorLogParser {
         }
         for (Point p : series) {
             if (p.getOnline() != null) result.setMaxOnline(Math.max(result.getMaxOnline(), p.getOnline()));
+            // 日志里显式带“最高在线人数”时优先用它；旧日志没有该字段时回退到采样在线人数的峰值
+            if (p.getMaxOnline() != null) result.setMaxOnline(Math.max(result.getMaxOnline(), p.getMaxOnline()));
             if (p.getLikes() != null) result.setMaxLikes(Math.max(result.getMaxLikes(), p.getLikes()));
             if (p.getViewers() != null) result.setMaxViewers(Math.max(result.getMaxViewers(), p.getViewers()));
             if (p.getFollowers() != null) result.setMaxFollowers(Math.max(result.getMaxFollowers(), p.getFollowers()));
@@ -273,6 +283,7 @@ public class MonitorLogParser {
         Map<String, long[]> bound = new LinkedHashMap<>();
         for (Point p : series) {
             bump(bound, "online", p.getOnline());
+            bump(bound, "maxOnline", p.getMaxOnline());
             bump(bound, "viewers", p.getViewers());
             bump(bound, "total", p.getTotal());
             bump(bound, "followers", p.getFollowers());
@@ -281,7 +292,8 @@ public class MonitorLogParser {
         }
         List<Metric> metrics = new ArrayList<>();
         metrics.add(varyingMetric(bound, "online", "在线人数", "#6366f1", "left"));
-        metrics.add(varyingMetric(bound, "viewers", "观看人数", "#0ea5e9", "left"));
+        metrics.add(varyingMetric(bound, "maxOnline", "最高在线", "#8b5cf6", "left"));
+        metrics.add(varyingMetric(bound, "viewers", "人气", "#0ea5e9", "left"));
         metrics.add(varyingMetric(bound, "total", "总观看人数", "#10b981", "right"));
         metrics.add(varyingMetric(bound, "followers", "粉丝/关注数", "#94a3b8", "right"));
         metrics.add(varyingMetric(bound, "likes", "点赞数", "#f59e0b", "right"));
@@ -333,7 +345,8 @@ public class MonitorLogParser {
 
     private static Metric fixedMetric(String key) {
         if ("online".equals(key)) return metric(key, "在线人数", "#6366f1", "left");
-        if ("viewers".equals(key)) return metric(key, "观看人数", "#0ea5e9", "left");
+        if ("maxOnline".equals(key)) return metric(key, "最高在线", "#8b5cf6", "left");
+        if ("viewers".equals(key)) return metric(key, "人气", "#0ea5e9", "left");
         if ("total".equals(key)) return metric(key, "总观看人数", "#10b981", "right");
         if ("followers".equals(key)) return metric(key, "粉丝/关注数", "#94a3b8", "right");
         if ("likes".equals(key)) return metric(key, "点赞数", "#f59e0b", "right");

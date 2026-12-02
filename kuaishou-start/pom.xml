@@ -30,6 +30,19 @@
             <version>${xxxr.version}</version>
             <scope>compile</scope>
         </dependency>
+        <!-- 快手直播间 WebSocket 弹幕/统计，JDK8 可用 -->
+        <dependency>
+            <groupId>tech.ordinaryroad</groupId>
+            <artifactId>live-chat-client-kuaishou</artifactId>
+            <version>1.0.0</version>
+        </dependency>
+        <!-- 复用项目浏览器池，用 Playwright 打开快手页面获取带签名的 websocketinfo -->
+        <dependency>
+            <groupId>cn.zhangheng.browser</groupId>
+            <artifactId>browser-utils</artifactId>
+            <version>${xxxr.version}</version>
+            <scope>compile</scope>
+        </dependency>
     </dependencies>
     <build>
         <plugins>

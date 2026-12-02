@@ -28,8 +28,14 @@ public class BiliMain extends MonitorMain<BiliRoom, BiliMonitor> {
 
     @Override
     public String statistics(LogUtil logUtil, BiliRoom room) {
-        if (room.isLiving()||room.getViewers()>0) {
-            String info = "粉丝数：" + room.getFollowers() + "，观看人数：" + room.getViewers();
+        if (room.isLiving() || room.getOnlineCount() > 0) {
+            String info = "在线人数：" + room.getOnlineCount()
+                    + "，最高在线人数：" + room.getMaxOnlineCount()
+                    + "，人气：" + room.getViewers()
+                    + "，点赞数：" + room.getLikeCount();
+            if (room.getGiftCount() > 0) {
+                info += "，礼物数：" + room.getGiftCount();
+            }
             if (logUtil != null) {
                 try {
                     logUtil.log(info);

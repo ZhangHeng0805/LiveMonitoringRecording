@@ -28,7 +28,7 @@ public class DouYinMain extends MonitorMain<DouYinRoom, DouYinRoomMonitor> {
     @Override
     public String statistics(LogUtil logUtil, DouYinRoom room) {
         if (room.isLiving() || room.getUserCountStr() != null) {
-            String info = "在线人数：" + room.getUserCountStr() + "，点赞数：" + room.getLikeCount() + "，总观看人数：" + room.getTotalUserStr();
+            String info = "在线人数：" + room.getUserCountStr() + "，最高在线人数：" + room.getMaxOnlineCount() + "，点赞数：" + room.getLikeCount() + "，总观看人数：" + room.getTotalUserStr();
             if (room.getCounter() != null) info += ", " + room.getCounter();
             if (logUtil != null) {
                 try {

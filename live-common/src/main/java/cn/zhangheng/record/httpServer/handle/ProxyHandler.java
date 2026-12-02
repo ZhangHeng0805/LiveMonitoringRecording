@@ -12,8 +12,6 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import static cn.zhangheng.record.httpServer.util.HandlerUtils.parseQuery;
-
 /**
  * 支持长连接分片文件的代理请求处理器（JDK1.8兼容，修复302重定向+字节数不匹配异常）
  */
@@ -60,7 +58,9 @@ public class ProxyHandler extends MyHandler {
 
     @Override
     public void request(HttpExchange httpExchange) throws IOException {
-        Map<String, String> params = HandlerUtils.parseQuery(httpExchange);
+        // 必须用 rawQuery：getQuery() 会先把 %26 解码成 &，代理目标 URL 会被截断
+        Map<String, String> params = HandlerUtils.parseQuery(
+                httpExchange.getRequestURI().getRawQuery(), java.nio.charset.StandardCharsets.UTF_8);
         InputStream targetStream = null;
         OutputStream clientOs = null;
         HttpURLConnection targetConn = null;
@@ -114,6 +114,7 @@ public class ProxyHandler extends MyHandler {
             }
 
             copyRequestHeaders(httpExchange, targetConn, targetUrl);
+            applyPlatformHeaders(targetConn, targetUrl);
             handleCustomHeaders(params, targetConn);
 
             // 处理请求体（若连接已关闭则终止）
@@ -127,12 +128,10 @@ public class ProxyHandler extends MyHandler {
 
             // 获取目标响应信息
             int responseCode = targetConn.getResponseCode();
-            if (responseCode != 200) {
-                log.debug("Target response code: {} for URL: {}", responseCode, targetConn.getURL());
-            }
 
             // 关键修复1：对重定向/无响应体响应码特殊处理，强制设置contentLength为-1
             long contentLength = getAdaptedContentLength(targetConn, responseCode);
+            log.debug("Target response code: {} length={} for URL: {}", responseCode, contentLength, targetConn.getURL());
 
             // 复制响应头
             copyResponseHeaders(targetConn, httpExchange);
@@ -213,14 +212,16 @@ public class ProxyHandler extends MyHandler {
      * 关键修复：适配分片/分块/重定向的响应长度计算（强制重定向响应长度为-1）
      */
     private long getAdaptedContentLength(HttpURLConnection conn, int responseCode) {
-        // 重定向响应码：强制返回-1，避免传递无效固定长度
+        // 重定向响应码：强制返回-1，表示不发送响应体
         if (REDIRECT_CODES.contains(responseCode)) {
             return -1;
         }
         long contentLength = conn.getContentLengthLong();
-        // 分片响应/分块传输：返回-1
-        if (responseCode == 206 || contentLength == -1 || "chunked".equalsIgnoreCase(conn.getHeaderField("Transfer-Encoding"))) {
-            return -1;
+        // 分片响应/分块传输或长度未知：返回 0，HttpServer 会使用 chunked 传输。
+        // 注意不能返回 -1，-1 在 HttpServer 中表示“没有响应体”，会导致写流时报 StreamClosedException。
+        if (responseCode == 206 || contentLength <= 0
+                || "chunked".equalsIgnoreCase(conn.getHeaderField("Transfer-Encoding"))) {
+            return 0;
         }
         // 正常响应：返回实际长度
         return contentLength;
@@ -325,6 +326,22 @@ public class ProxyHandler extends MyHandler {
     }
 
     /**
+     * B 站直播 CDN 有防盗链，必须带直播间 Referer；浏览器无法直接设置这个头。
+     */
+    private boolean isBiliStreamHost(URL url) {
+        String host = url == null ? null : url.getHost();
+        return host != null && (host.endsWith(".bilivideo.com") || host.equals("bilivideo.com")
+                || host.endsWith(".bilivideo.cn") || host.equals("bilivideo.cn"));
+    }
+
+    private void applyPlatformHeaders(HttpURLConnection target, URL targetUrl) {
+        if (isBiliStreamHost(targetUrl)) {
+            target.setRequestProperty("Referer", "https://live.bilibili.com/");
+            target.setRequestProperty("Origin", "https://live.bilibili.com");
+        }
+    }
+
+    /**
      * 复制请求头
      */
     private void copyRequestHeaders(HttpExchange source, HttpURLConnection target, URL targetUrl) {
@@ -336,7 +353,8 @@ public class ProxyHandler extends MyHandler {
             if (key == null) continue;
 
             if ("Referer".equalsIgnoreCase(key) || "User-Agent".equalsIgnoreCase(key)
-                    || "Connection".equalsIgnoreCase(key)) {
+                    || "Connection".equalsIgnoreCase(key)
+                    || (isBiliStreamHost(targetUrl) && "Origin".equalsIgnoreCase(key))) {
                 continue;
             }
 
@@ -426,11 +444,17 @@ public class ProxyHandler extends MyHandler {
      */
     private void copyResponseHeaders(HttpURLConnection source, HttpExchange target) {
         Map<String, List<String>> sourceHeaders = source.getHeaderFields();
+        long sourceLength = source.getContentLengthLong();
         for (Map.Entry<String, List<String>> entry : sourceHeaders.entrySet()) {
             String key = entry.getKey();
             if (key == null) continue;
 
-            if ("Connection".equalsIgnoreCase(key) && "close".equalsIgnoreCase(entry.getValue().get(0))
+            // 跨域头由 MyHandler 统一生成；这里不能再把 B 站的 ACAO/Credentials 等复制进来，
+            // 否则页面地址与接口地址不一致时会出现多个 ACAO 或 * 与 credentials 冲突，浏览器会直接断开流。
+            if (key.toLowerCase().startsWith("access-control-")
+                    || "Vary".equalsIgnoreCase(key)
+                    || ("Content-Length".equalsIgnoreCase(key) && sourceLength == 0)
+                    || "Connection".equalsIgnoreCase(key) && "close".equalsIgnoreCase(entry.getValue().get(0))
                     || "Transfer-Encoding".equalsIgnoreCase(key) && "chunked".equalsIgnoreCase(entry.getValue().get(0))
                     || "Server".equalsIgnoreCase(key) || "Date".equalsIgnoreCase(key)) {
                 continue;

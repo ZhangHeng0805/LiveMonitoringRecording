@@ -20,6 +20,14 @@ public class KuaiShouRoom extends Room {
     private String followers;
     //喜欢点赞数
     private String likeCount;
+    //本次直播的 liveStreamId，用于 recall 轮询拉取弹幕
+    private String liveStreamId;
+    //页面/弹幕推送的当前在线人数（保留原始展示值，如：1.2万）；公开页面通常拿不到
+    private volatile String userCountStr;
+    //当前在线人数（解析后的数值，用于计算最高在线）
+    private volatile Integer onlineCount;
+    //本次直播出现过的最高在线人数
+    private volatile Integer maxOnlineCount;
 
     public KuaiShouRoom(String id) {
         super(id);

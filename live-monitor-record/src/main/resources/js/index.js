@@ -73,13 +73,65 @@ function infoItem(icon, text, extraClass) {
             </div>`;
 }
 
+function livingStatValue(value) {
+    if (value === undefined || value === null || value === "") return "—";
+    // 开始时间是日期字符串，不能走数字格式化，否则 parseInt 会把年份截出来
+    if (typeof value === "string" && /\d{4}-\d{2}-\d{2}/.test(value)) return value;
+    if (typeof value === "string") {
+        const cleaned = value.replace(/,/g, "").trim();
+        // “—”以及“345.9万”这类带单位的展示值原样保留
+        if (cleaned === "" || isNaN(Number(cleaned))) return value;
+        value = cleaned;
+    }
+    return formatNumber(value);
+}
+
+function livingStatItem(icon, label, value, iconClass, valueClass, itemClass) {
+    return `<div class="lml-info-item${itemClass ? " " + itemClass : ""}">
+                <i class="fa ${icon}${iconClass ? " " + iconClass : ""}"></i>
+                <span class="lml-info-label">${escapeHtml(label)}</span>
+                <b class="lml-info-value${valueClass ? " " + valueClass : ""}">${escapeHtml(String(livingStatValue(value)))}</b>
+            </div>`;
+}
+
+// 抖音 / B 站统一使用同一组直播数据，避免两边卡片字段和顺序不一致
+// 快手网页不公开房间在线人数，在线人数由弹幕 WebSocket 的统计消息回填
+function createLivingStatsGridItems(room) {
+    const isBili = room.platform === "Bili";
+    if (room.platform === "KuaiShou") {
+        return livingStatItem("fa-calendar", "开始时间", formatDateSafe(room.startTime), "is-accent", "", "lml-info-item-wide")
+            + livingStatItem("fa-eye", "当前在线", room.userCountStr || room.onlineCount, "is-accent")
+            + livingStatItem("fa-line-chart", "最高在线", room.maxOnlineCount, "is-accent")
+            + livingStatItem("fa-users", "粉丝数", room.followers, "is-accent")
+            + livingStatItem("fa-heart", "点赞数", room.likeCount, "is-like", "is-like");
+    }
+    const current = isBili ? room.onlineCount : room.userCountStr;
+    const maxOnlineRaw = room.maxOnlineCount !== undefined && room.maxOnlineCount !== null
+        ? room.maxOnlineCount
+        : (room.counter && room.counter.maxOnlineUsers);
+    const maxOnline = Number(maxOnlineRaw) > 0 ? maxOnlineRaw : "";
+    // B站官方赛事房没有“看过/总观看”，统一改展示房间人气；抖音仍展示总观看
+    const watchedValue = isBili
+        ? (Number(room.viewers) > 0 ? room.viewers : "")
+        : (room.totalUserStr || room.totalUser);
+    const watchedLabel = isBili ? "人气" : "总观看";
+    const watchedIcon = isBili ? "fa-fire" : "fa-users";
+    const likes = room.likeCount;
+
+    return livingStatItem("fa-calendar", "开始时间", formatDateSafe(room.startTime), "is-accent", "", "lml-info-item-wide")
+        + livingStatItem("fa-eye", "当前在线", current, "is-accent")
+        + livingStatItem("fa-line-chart", "最高在线", maxOnline, "is-accent")
+        + livingStatItem(watchedIcon, watchedLabel, watchedValue, "is-accent")
+        + livingStatItem("fa-heart", "点赞数", likes, "is-like", "is-like");
+}
+
 // 创建直播中房间元素
 function createLivingRoomElement(item, index) {
     const room = item.room || {};
     const recorder = item.recorder || {};
     const key = escapeHtml(item.key);
-    // 弹幕录制：仅抖音支持，标识取运行时真实状态（弹幕连接是否在跑）
-    const subtitleSupported = item.subtitleSupported !== undefined ? !!item.subtitleSupported : room.platform === "DouYin";
+    // 弹幕录制：抖音、B 站支持，标识取运行时真实状态（弹幕连接是否在跑）
+    const subtitleSupported = item.subtitleSupported !== undefined ? !!item.subtitleSupported : (room.platform === "DouYin" || room.platform === "Bili");
     const subtitleOn = subtitleSupported && !!item.isOpenSubtitle;
 
     // 创建元素
@@ -92,24 +144,18 @@ function createLivingRoomElement(item, index) {
     div.dataset.search = buildSearchText(item);
     div.style.animationDelay = `${Math.min(index, 10) * 0.04}s`;
 
-    // 平台特定信息网格
-    let infoGridItems = infoItem("fa-calendar", `开始时间: ${formatDateSafe(room.startTime)}`, "is-accent");
-    // 哔哩哔哩直播间数据
-    if (room.platform === "Bili") {
-        infoGridItems += createLivingBiliInfoGridItems(room);
-    }
-    // 抖音直播间数据
-    else if (room.platform === "DouYin") {
-        infoGridItems += createLivingDouYinInfoGridItems(room);
-    }
+    // 统一信息网格（开始时间、当前在线、最高在线、总观看、点赞数）
+    let infoGridItems = createLivingStatsGridItems(room);
 
     // 确定当前显示的观众数（用于封面显示）
     let displayViewers = 0;
     //纯享播放按钮
     let platVideoButton = getPlayVideoSelectButton("纯享播放", room.streams);
     if (room.platform === "Bili") {
-        displayViewers = room.viewers || 0;
-        platVideoButton = ""; //B站限制
+        displayViewers = room.onlineCount || 0;
+        // B 站 CDN 校验 Referer，直接用 FLVPlayer 会 403；
+        // 这里走本机 /proxy 补 Referer，并使用 AVC FLV 播放流（flv.js 不支持 HEVC/HLS）
+        platVideoButton = getPlayVideoSelectButton("纯享播放", room.playStreams, true);
     } else if (room.platform === "DouYin") {
         displayViewers = room.userCountStr || 0;
     }
@@ -126,7 +172,7 @@ function createLivingRoomElement(item, index) {
 
                             <div class="lml-detail">
                                 <h4 class="lml-room-title" title="${escapeHtml(room.title || "无标题")}">${escapeHtml(room.title || "无标题")}</h4>
-                                <div class="lml-info-grid">
+                                <div class="lml-info-grid is-live-stats">
                                     ${infoGridItems}
                                 </div>
                             </div>
@@ -225,11 +271,7 @@ function createNotLivingRoomElement(item, index) {
                             <i class="fa fa-bell"></i>
                             <span>开播提醒:<span class="lml-flagnum ${noticeOn ? "is-on" : "is-off"}">${noticeOn ? "已开启" : "未开启"}</span></span>
                         </div>`;
-    if (room.platform === "Bili") {
-        // 哔哩哔哩房间显示粉丝数
-        infoGridItems = `${infoGridItems}
-                        ${infoItem("fa-users", `粉丝: ${escapeHtml(room.followers || 0)}`)}`;
-    }
+    // B 站未直播卡片不展示粉丝数，仅保留通用监控信息
 
     div.innerHTML = `${createRoomHeadElement(item)}
                     <!-- 卡片内容 -->
@@ -285,7 +327,7 @@ function createNotLivingRoomElement(item, index) {
 }
 
 //纯享播放下拉选择按钮
-function getPlayVideoSelectButton(title, options) {
+function getPlayVideoSelectButton(title, options, biliProxy) {
     if (!options || typeof options !== "object" || Object.keys(options).length === 0) {
         return "";
     }
@@ -300,12 +342,26 @@ function getPlayVideoSelectButton(title, options) {
         if (!url) return;
         // FLVPlayer 优先按 base64 解析，非 ASCII 或编码失败时退回明文地址
         let param = url;
-        try {
-            param = btoa(url);
-        } catch (e) {
-            param = url;
+        let playerUrl = "https://zhangheng0805.github.io/FLVPlayer/";
+        if (biliProxy) {
+            // 同源代理补 Referer；播放地址必须是 AVC FLV，flv.js 才能解码
+            // 代理接口统一取 MainUrl，兼容页面由外部入口打开、当前域名与主服务地址不一致的情况
+            const mainUrl = (window.MainUrl && window.MainUrl.trim())
+                ? window.MainUrl.trim()
+                : (location.origin + "/");
+            const proxyUrl = new URL(`proxy?url=${encodeURIComponent(url)}`
+                + `&header_Referer=${encodeURIComponent("https://live.bilibili.com/")}`
+                + `&header_Origin=${encodeURIComponent("https://live.bilibili.com")}`
+                + `&header_User-Agent=${encodeURIComponent(navigator.userAgent)}`, mainUrl).toString();
+            param = proxyUrl;
+            playerUrl = "FLVPlayer.html";
         }
-        html += `<a href="https://zhangheng0805.github.io/FLVPlayer/?shared=${encodeURIComponent(param)}" class="lml-drop-item" target="_blank" rel="noopener noreferrer" title="${escapeHtml(url)}">
+        try {
+            param = btoa(param);
+        } catch (e) {
+            param = param;
+        }
+        html += `<a href="${playerUrl}?shared=${encodeURIComponent(param)}" class="lml-drop-item" target="_blank" rel="noopener noreferrer" title="${escapeHtml(url)}">
                     <i class="fa fa-video-camera"></i><span>${escapeHtml(key)}</span>
                 </a>`;
     });

@@ -153,7 +153,7 @@ public class ActionHandler extends AnnotationHandler {
     }
 
     /**
-     * 开始/停止弹幕录制：私密接口，仅抖音支持
+     * 开始/停止弹幕录制：私密接口，抖音、B 站支持
      */
     @Endpoint(value = "/subtitle", auth = AuthPolicy.PRIVATE)
     public void subtitle(RequestContext ctx) {
@@ -470,8 +470,7 @@ public class ActionHandler extends AnnotationHandler {
     }
 
     /**
-     * 弹幕录制启停：仅抖音支持；开关状态同时写回房间文件，
-     * 避免手动关闭后下一次开播又被自动打开。
+     * 弹幕录制启停：抖音、B 站支持；只操作运行状态，不改房间设置、不写房间文件。
      */
     private void actionSubtitle(Message msg, Map<String, String> query) {
         String key = query.get("key");
@@ -486,7 +485,8 @@ public class ActionHandler extends AnnotationHandler {
             Main main = model.getMain();
             MonitorMain<Room, ?> monitorMain = main.getMonitorMain();
             Room room = monitorMain.getRoom();
-            if (room.getPlatform() == null || !"DouYin".equals(room.getPlatform().name())) {
+            String platform = room.getPlatform() == null ? null : room.getPlatform().name();
+            if (!"DouYin".equals(platform) && !"Bili".equals(platform)) {
                 msg.setCode(1);
                 msg.setMessage("当前平台暂不支持弹幕录制！");
                 return;

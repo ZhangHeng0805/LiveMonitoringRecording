@@ -1,7 +1,12 @@
 package cn.zhangheng.record.service;
 
 import cn.hutool.json.JSONUtil;
+import cn.zhangheng.common.policy.count.AppendCountPolicy;
+import cn.zhangheng.common.policy.count.CountPolicy;
+import cn.zhangheng.common.policy.count.ExponentialCountPolicy;
+import cn.zhangheng.common.policy.count.FixedCountPolicy;
 import cn.zhangheng.common.util.FileTrashUtil;
+import cn.zhangheng.common.util.TimeSleepUtil;
 import cn.zhangheng.record.activation.TrialState;
 import cn.zhangheng.record.bean.Constant;
 import cn.zhangheng.record.bean.Room;
@@ -94,8 +99,9 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     @Getter
     protected R room;
     protected FlvToMp4 flvToMp4;
-    private int tryMonitorSec = 1;
-    private int tryRecordSec = 1;
+    private final CountPolicy monitorRetryPolicy = new AppendCountPolicy(1, 1, 10);
+    private final AppendCountPolicy recordRetryPolicy = new AppendCountPolicy(1, 1, 10);
+    private final FixedCountPolicy recorderWaitPolicy = new FixedCountPolicy(500);
     private final AtomicBoolean isForceStop = new AtomicBoolean(false);//是否强制停止
 
     public boolean getIsRunning() {
@@ -131,19 +137,23 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             this.room = room;
             roomMonitor = getRoomMonitor(room);
             int i = 1;
+            ExponentialCountPolicy policy = new ExponentialCountPolicy(2, 2, 20);
             while (getIsRunning() && room.getNickname() == null) {
-                if (i >= 6) {
+                if (i > 5) {
                     throw new RuntimeException(room.getRoomUrl() + " 直播间初始化异常；获取直播间信息失败");
-                }
-                try {
-                    TimeUnit.SECONDS.sleep(i);
-                } catch (InterruptedException ignored) {
                 }
                 try {
                     roomMonitor.refresh(false);
                 } catch (Exception e) {
                     // 单次刷新异常（页面结构变化、头像/昵称抽不到等）不应直接把整个监听判死，重试几轮再放弃
                     log.warn("直播间初始化刷新失败（第{}次）：{}", i, ThrowableUtil.getAllCauseMessage(e));
+                }
+                if (room.getNickname() != null) {
+                    break;
+                }
+                // 首次刷新失败后才开始退避等待；被中断时直接结束启动流程，避免带着中断标记空转
+                if (!TimeSleepUtil.sleepQuietly(policy, TimeUnit.SECONDS)) {
+                    return;
                 }
                 i++;
             }
@@ -163,12 +173,13 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 } catch (Exception e) {
                     status = MonitorStatus.ERROR;
                     log.error("直播间监听出现异常: {}", ThrowableUtil.getAllCauseMessage(e), e);
+                    long retryDelay = TimeSleepUtil.nextDelay(monitorRetryPolicy);
+                    log.warn("直播间监听异常，{} 秒后重试", retryDelay);
                     try {
-                        TimeUnit.SECONDS.sleep(tryMonitorSec);
-                    } catch (InterruptedException ignored) {
-                    } finally {
-                        if (tryMonitorSec < 10)
-                            tryMonitorSec++;
+                        TimeSleepUtil.sleepSeconds(retryDelay);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return;
                     }
                 }
                 // 监听轮次秒退时留 1 秒间隔，避免空转刷日志、反复建 worker
@@ -213,7 +224,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     log.debug(Constant.Application + "重新进入监听! {}", owner);
                 }
                 isRunning.set(true);
-                tryMonitorSec = 1;
+                monitorRetryPolicy.reset();
+                trayIconUtil.setStartLivingImage(room.isLiving());
                 if (!RunMode.FILE.equals(setting.getRunMode())) {
                     trayIconUtil.setMenuVisible(trayIconUtil.getOpenMonitorMenu(), false);
                     trayIconUtil.setMenuVisible(trayIconUtil.getPlayFlvVideo(), false);
@@ -247,16 +259,23 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     trayIconUtil.setStartLivingImage(false);
                     log.info(msg);
                 } else {
+                    // 已开播：先切状态徽章，再处理弹幕/录制
+                    trayIconUtil.setStartLivingImage(true);
                     roomMonitor.startSubtitle();//开启弹幕功能
                     // 最多等 60 秒直播源：无限重试会让监听线程原地打转，房间状态从此不再推进
-                    int waitStreamSec = 0;
-                    while (getIsRunning() && (room.getStreams() == null || room.getStreams().isEmpty()) && waitStreamSec++ < 60) {
+                    // 快手页面风控较严，不能像抖音/B站一样每秒刷新，改为按监听间隔重试
+                    long streamRetryIntervalSec = room.getPlatform() == Room.Platform.KuaiShou
+                            ? Math.min(60L, Math.max(10L, room.getSetting().getDelayIntervalSec()))
+                            : 1L;
+                    long waitedStreamSec = 0;
+                    while (getIsRunning() && (room.getStreams() == null || room.getStreams().isEmpty())
+                            && waitedStreamSec < 60) {
                         roomMonitor.refresh(true);
                         log.warn("直播已开启，未获取到直播源信息，重试中。。。");
-                        try {
-                            TimeUnit.SECONDS.sleep(1);
-                        } catch (InterruptedException ignored) {
+                        if (!TimeSleepUtil.sleepSecondsQuietly(streamRetryIntervalSec)) {
+                            break;
                         }
+                        waitedStreamSec += streamRetryIntervalSec;
                     }
                     if (room.getStreams() == null || room.getStreams().isEmpty()) {
                         log.warn("等待直播源信息超时(60s)，本轮跳过录制与开播通知，继续监听");
@@ -286,9 +305,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                         // 最多等 30 秒录制器创建：创建失败时不能无限空转，也不能在下面直接空指针
                         int waitRecorderTimes = 0;
                         while (getIsRunning() && recorder == null && waitRecorderTimes++ < 60) {
-                            try {
-                                TimeUnit.MILLISECONDS.sleep(500);
-                            } catch (InterruptedException ignored) {
+                            if (!TimeSleepUtil.sleepQuietly(recorderWaitPolicy, TimeUnit.MILLISECONDS)) {
+                                break;
                             }
                         }
                         if (recorder != null) {
@@ -409,15 +427,16 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     return;
                 }
                 if (isRunning.get()) {
+                    long retryDelay = TimeSleepUtil.nextDelay(recordRetryPolicy);
+                    if (retryDelay >= 10) {
+                        recordRetryPolicy.reset();
+                    }
+                    log.warn("录制异常，{} 秒后重试", retryDelay);
                     try {
-                        TimeUnit.SECONDS.sleep(tryRecordSec);
-                    } catch (InterruptedException ignored) {
-                    } finally {
-                        if (tryRecordSec < 10) {
-                            tryRecordSec++;
-                        } else {
-                            tryRecordSec = 1;
-                        }
+                        TimeSleepUtil.sleepSeconds(retryDelay);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return;
                     }
                 }
                 tryRecord(room);
@@ -622,7 +641,16 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             public String playVideo(ActionEvent e) {
                 if (room.isLiving()) {
                     try {
-                        return "http://localhost:" + System.getProperty("monitor.port") + "/FLVPlayer.html?shared=" + URLEncoder.encode(room.getHighestFlvUrl(), "UTF-8");
+                        String playUrl = room.getPlayFlvUrl();
+                        if (room.getPlatform() == Room.Platform.Bili) {
+                            int port = Integer.parseInt(System.getProperty("monitor.port"));
+                            String proxy = "http://localhost:" + port + "/proxy?url=" + URLEncoder.encode(playUrl, "UTF-8")
+                                    + "&header_Referer=" + URLEncoder.encode("https://live.bilibili.com/", "UTF-8")
+                                    + "&header_Origin=" + URLEncoder.encode("https://live.bilibili.com", "UTF-8")
+                                    + "&header_User-Agent=" + URLEncoder.encode(Constant.User_Agent, "UTF-8");
+                            playUrl = proxy;
+                        }
+                        return "http://localhost:" + System.getProperty("monitor.port") + "/FLVPlayer.html?shared=" + URLEncoder.encode(playUrl, "UTF-8");
                     } catch (Exception ignored) {
                     }
                 } else {

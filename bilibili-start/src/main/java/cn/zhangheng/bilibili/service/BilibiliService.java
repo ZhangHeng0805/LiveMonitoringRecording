@@ -4,14 +4,19 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.bilibili.bean.BiliRoom;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
-import cn.zhangheng.record.service.RoomService;
-import com.zhangheng.util.TimeUtil;
+import cn.zhangheng.record.service.RoomService;import com.zhangheng.util.TimeUtil;
 import com.zhangheng.util.UserAgentUtil;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * @author: ZhangHeng
@@ -22,7 +27,7 @@ import java.util.Map;
  */
 public class BilibiliService extends RoomService<BiliRoom> {
 
-
+    private final BiliSubtitleService subtitleService;
     private final Map<Integer, String> qn = new HashMap<>();
     private final UserAgentUtil ua = UserAgentUtil.create(true,false);
     private final Map<String, String> header = new HashMap<>();
@@ -35,11 +40,10 @@ public class BilibiliService extends RoomService<BiliRoom> {
 
     public BilibiliService(BiliRoom room) {
         super(room);
+        this.subtitleService = new BiliSubtitleService(room);
         header.put("Referer", room.getRoomUrl());
         header.put("User-Agent", ua.get());
-        if (room.getCookie() != null) {
-            header.put("Cookie", room.getCookie());
-        }
+        ensureCookie();
         initQn();
         room_init_living();
         room_info();
@@ -60,8 +64,17 @@ public class BilibiliService extends RoomService<BiliRoom> {
         qn.put(80, "流畅");
     }
 
+    /**
+     * 直播间 Cookie 优先；没配置时使用游客 Cookie，保证请求头里的 Cookie 不为空。
+     */
+    private void ensureCookie() {
+        room.ensureCookie();
+        header.put("Cookie", room.getCookie());
+    }
+
     @Override
     protected boolean refresh(boolean force) {
+        ensureCookie();
         if (!room.isLiving()) {
             room_init_living();
         }
@@ -71,26 +84,32 @@ public class BilibiliService extends RoomService<BiliRoom> {
         }
         if (refreshCounter.get() % 100 == 0) {
             header.put("User-Agent", ua.get());
-            if (room.getCookie() != null) {
-                header.put("Cookie", room.getCookie());
-            }
+            ensureCookie();
         }
         return true;
     }
 
     @Override
     public void startSubtitle() {
+        subtitleService.startSubtitle();
+    }
 
+    /**
+     * 手动开启弹幕记录：不改房间设置，仅本次直播内生效
+     */
+    @Override
+    public void forceStartSubtitle() {
+        subtitleService.startSubtitle(true);
     }
 
     @Override
     public void stopSubtitle() {
-
+        subtitleService.stopSubtitle();
     }
 
     @Override
     public boolean isOpenSubtitle() {
-        return false;
+        return subtitleService.isRunning();
     }
 
 
@@ -182,31 +201,168 @@ public class BilibiliService extends RoomService<BiliRoom> {
 
 
     private void room_stream() {
-        String url = "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?protocol=0&format=0&codec=0&qn=30000&room_id=" + room.getRoom_id();
+        // 不要只请求 codec=0（AVC）。B 站对未登录/普通账号的 AVC 限制到 150P，
+        // HEVC 码流则可能给到 250（超清），因此这里把所有协议/封装/编码都请求回来，
+        // 按 qn 收集所有实际可用的清晰度，而不是只保留最高的一路。
+        String api = "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo"
+                + "?room_id=" + room.getRoom_id()
+                + "&protocol=0,1&format=0,1,2&codec=0,1&platform=web&pt=web";
+
+        Map<Integer, String> recordUrls = new HashMap<>();
+        Map<Integer, String> playUrls = new HashMap<>();
+        Map<Integer, Integer> recordPriority = new HashMap<>();
+        Set<Integer> acceptQns = new TreeSet<>(Collections.reverseOrder());
+        Set<Integer> probedQns = new HashSet<>();
+        int initialQn = 10000;
+
         try {
-            String body = OkHttpUtil.getResponseBody(url, header);
-            if (JSONUtil.isTypeJSON(body)) {
-                JSONObject entries = JSONUtil.parseObj(body);
-                if (entries.getInt("code") == 0) {
-                    JSONObject data = entries.getJSONObject("data");
-                    JSONObject codec = data.getJSONObject("playurl_info").getJSONObject("playurl").getJSONArray("stream").getJSONObject(0).getJSONArray("format").getJSONObject(0).getJSONArray("codec").getJSONObject(0);
-                    String desc = qn.get(codec.getInt("current_qn", 10000));
-                    String base_url = codec.getStr("base_url");
-                    Map<String, String> streams = new LinkedHashMap<>();
-                    JSONObject urls = codec.getJSONArray("url_info").getJSONObject(0);
-                    String streamUrl = urls.getStr("host") + base_url + urls.getStr("extra");
-                    streams.put(desc, streamUrl);
-                    room.setStreams(streams);
-//                    if (isCookie) room_stream(false);
-                } else {
-                    log.warn("room_stream失败：{}", entries.getStr("message"));
-                }
-            } else {
-                log.warn("room_stream<{}>请求失败：{}", room.getId(), body);
+            JSONObject playurl = requestPlayurl(api, initialQn);
+            if (playurl != null) {
+                collectStreams(playurl, recordUrls, playUrls, recordPriority, acceptQns);
+                probedQns.add(initialQn);
             }
+
+            // 某些画质档位只有单独指定 qn 才会返回；只补请求尚未覆盖的档位，避免重复拉流。
+            for (Integer qn : new ArrayList<>(acceptQns)) {
+                if (qn == null || probedQns.contains(qn)
+                        || recordUrls.containsKey(qn) || playUrls.containsKey(qn)) {
+                    continue;
+                }
+                JSONObject extra = requestPlayurl(api, qn);
+                if (extra != null) {
+                    collectStreams(extra, recordUrls, playUrls, recordPriority, acceptQns);
+                }
+                probedQns.add(qn);
+            }
+
+            if (recordUrls.isEmpty()) {
+                room.setStreams(null);
+                room.setPlayStreams(null);
+                return;
+            }
+
+            // streams 供录制按设置选档，按画质从高到低排列
+            List<Integer> recordQns = new ArrayList<>(recordUrls.keySet());
+            Collections.sort(recordQns, Collections.reverseOrder());
+            Map<String, String> streams = new LinkedHashMap<>();
+            for (Integer qn : recordQns) {
+                streams.put(qnLabel(qn), recordUrls.get(qn));
+            }
+            room.setStreams(streams);
+
+            // playStreams 只放浏览器 flv.js 能解码的 AVC + HTTP-FLV，所有可用档位都保留
+            List<Integer> playQns = new ArrayList<>(playUrls.keySet());
+            Collections.sort(playQns, Collections.reverseOrder());
+            Map<String, String> playStreams = new LinkedHashMap<>();
+            for (Integer qn : playQns) {
+                playStreams.put(qnLabel(qn), playUrls.get(qn));
+            }
+            room.setPlayStreams(playStreams.isEmpty() ? null : playStreams);
+
+//            log.debug("B站可用画质：{}；播放画质：{}", streams.keySet(),
+//                    playStreams.isEmpty() ? "无" : playStreams.keySet());
         } catch (Exception e) {
             throw new RuntimeException("room_stream", e);
         }
+    }
+
+    /**
+     * 请求指定 qn 的播放信息；qn 只是期望值，B 站可能回退到当前账号能拿到的最高档。
+     */
+    private JSONObject requestPlayurl(String api, int qn) {
+        try {
+            String body = OkHttpUtil.getResponseBody(api + "&qn=" + qn, header);
+            if (!JSONUtil.isTypeJSON(body)) {
+                log.warn("room_stream<{}>请求失败：{}", room.getId(), body);
+                return null;
+            }
+            JSONObject entries = JSONUtil.parseObj(body);
+            if (entries.getInt("code") != 0) {
+                log.warn("room_stream失败：{}", entries.getStr("message"));
+                return null;
+            }
+            JSONObject data = entries.getJSONObject("data");
+            if (data == null) return null;
+            JSONObject playurlInfo = data.getJSONObject("playurl_info");
+            if (playurlInfo == null) return null;
+            return playurlInfo.getJSONObject("playurl");
+        } catch (Exception e) {
+            log.warn("room_stream请求 qn={} 失败：{}", qn, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 汇总一份 playurl 里所有协议/封装/编码的清晰度。
+     */
+    private void collectStreams(JSONObject playurl,
+                                Map<Integer, String> recordUrls,
+                                Map<Integer, String> playUrls,
+                                Map<Integer, Integer> recordPriority,
+                                Set<Integer> acceptQns) {
+        if (playurl == null) return;
+        if (playurl.getJSONArray("stream") == null) return;
+
+        for (Object streamObj : playurl.getJSONArray("stream")) {
+            JSONObject stream = (JSONObject) streamObj;
+            if (stream.getJSONArray("format") == null) continue;
+            boolean httpStream = "http_stream".equals(stream.getStr("protocol_name"));
+            for (Object formatObj : stream.getJSONArray("format")) {
+                JSONObject format = (JSONObject) formatObj;
+                if (format.getJSONArray("codec") == null) continue;
+                boolean flv = "flv".equals(format.getStr("format_name"));
+                for (Object codecObj : format.getJSONArray("codec")) {
+                    JSONObject codec = (JSONObject) codecObj;
+                    addAcceptQns(codec.getStr("accept_qn"), acceptQns);
+                    int qn = codec.getInt("current_qn", 0);
+                    if (qn <= 0) continue;
+                    String url = buildStreamUrl(codec);
+                    if (url == null) continue;
+
+                    String codecName = codec.getStr("codec_name", "");
+                    int priority = "hevc".equalsIgnoreCase(codecName) ? 2
+                            : ("avc".equalsIgnoreCase(codecName) ? 1 : 0);
+                    if (priority > recordPriority.getOrDefault(qn, -1)) {
+                        recordUrls.put(qn, url);
+                        recordPriority.put(qn, priority);
+                    }
+
+                    if ("avc".equalsIgnoreCase(codecName) && httpStream && flv) {
+                        if (!playUrls.containsKey(qn)) {
+                            playUrls.put(qn, url);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void addAcceptQns(String acceptQn, Set<Integer> acceptQns) {
+        if (acceptQn == null || acceptQn.trim().isEmpty()) return;
+        for (String value : acceptQn.trim().split("[,\\s]+")) {
+            try {
+                acceptQns.add(Integer.parseInt(value));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+    }
+
+    private String buildStreamUrl(JSONObject codec) {
+        String baseUrl = codec.getStr("base_url");
+        if (baseUrl == null || baseUrl.isEmpty()) return null;
+        Object urlInfoObj = codec.getJSONArray("url_info") == null
+                ? null : codec.getJSONArray("url_info").get(0);
+        if (!(urlInfoObj instanceof JSONObject)) return null;
+        JSONObject urlInfo = (JSONObject) urlInfoObj;
+        String host = urlInfo.getStr("host");
+        if (host == null || host.isEmpty()) return null;
+        String extra = urlInfo.getStr("extra", "");
+        return host + baseUrl + extra;
+    }
+
+    private String qnLabel(int qn) {
+        String desc = this.qn.get(qn);
+        return desc == null ? "清晰度" + qn : desc;
     }
 
 

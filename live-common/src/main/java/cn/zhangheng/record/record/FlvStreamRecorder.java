@@ -94,7 +94,7 @@ public class FlvStreamRecorder extends Recorder {
         URLConnection conn = url.openConnection();
         conn.setConnectTimeout(60000);
         conn.setReadTimeout(30000);
-        for (Map.Entry<String, String> entry : room.getRequestHead().entrySet()) {
+        for (Map.Entry<String, String> entry : room.getRecordRequestHead().entrySet()) {
             conn.setRequestProperty(entry.getKey(), entry.getValue());
         }
         try (ReadableByteChannel inChannel = Channels.newChannel(conn.getInputStream());

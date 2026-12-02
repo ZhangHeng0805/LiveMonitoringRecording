@@ -52,7 +52,7 @@ public class FFmpegFlvRecorder extends Recorder {
 
     @Override
     public void download() {
-        flvDownload.download(downloadUrl, saveFilePath, room.getRequestHead());
+        flvDownload.download(downloadUrl, saveFilePath, room.getRecordRequestHead());
     }
 
     @Override

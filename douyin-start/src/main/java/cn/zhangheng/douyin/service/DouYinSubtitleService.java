@@ -3,7 +3,7 @@ package cn.zhangheng.douyin.service;
 import cn.zhangheng.douyin.bean.DouYinRoomCounter;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import cn.zhangheng.douyin.browser.DouYinWebcast;
-import cn.zhangheng.douyin.subtitle.AssGenerator;
+import cn.zhangheng.record.subtitle.AssGenerator;
 import cn.zhangheng.record.DouyinMessageOuter;
 import cn.zhangheng.record.MessageListener;
 import cn.zhangheng.record.SocketListener;

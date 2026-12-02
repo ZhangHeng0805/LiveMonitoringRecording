@@ -1,5 +1,6 @@
 package cn.zhangheng.douyin.subtitle;
 
+import cn.zhangheng.record.subtitle.SubtitleGenerator;
 import com.zhangheng.file.FileUtil;
 
 import java.io.*;
