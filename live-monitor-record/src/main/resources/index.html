@@ -1918,8 +1918,8 @@
         renderSkeleton("living-rooms-container");
         renderSkeleton("not-living-rooms-container");
         refreshClient();
-        // 首次加载数据（若首屏先到 403，fetchData 内部会自动续期并重试一次）
-        fetchData();
+        // 首次加载数据（强制绕过服务端 10 秒缓存，避免打开页面先看到旧快照）
+        fetchData(true);
         // 设置定时刷新
         startRefreshTimer();
     });
@@ -2040,8 +2040,10 @@
 
     // 取数：普通只读接口；验证过操作秘钥时静默带秘钥令牌取全量，否则普通令牌取脱敏数据
     async function requestRooms(isManual, signal) {
-        return authFetch(MainUrl + "api/rooms?manual=" + isManual, {
+        // 加时间戳 + no-store，避免浏览器复用上一次的 rooms 响应
+        return authFetch(MainUrl + "api/rooms?manual=" + isManual + "&_t=" + Date.now(), {
             signal: signal,
+            cache: "no-store",
             credentials: "include"
         }, API_AUTH_MODE.OPTIONAL_SECRET);
     }

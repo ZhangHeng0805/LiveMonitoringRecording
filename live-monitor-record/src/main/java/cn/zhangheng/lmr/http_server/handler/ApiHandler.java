@@ -73,6 +73,8 @@ public class ApiHandler extends AnnotationHandler {
      */
     @Endpoint(value = "/rooms", auth = AuthPolicy.NORMAL)
     public void rooms(RequestContext ctx) throws Exception {
+        // 房间列表是实时状态，禁止浏览器缓存
+        ctx.exchange().getResponseHeaders().set("Cache-Control", "no-store");
         Message<Object> msg = ctx.message();
         String roomsKey = "rooms";
         Map<String, String> query = ctx.query();
