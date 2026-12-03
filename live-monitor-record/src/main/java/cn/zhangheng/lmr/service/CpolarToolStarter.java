@@ -64,6 +64,8 @@ public class CpolarToolStarter extends Starter {
             snapshot.put("startTime", null);
             snapshot.put("updateGitTime", null);
             snapshot.put("updateGitSuccess", false);
+            snapshot.put("updateGitRunning", false);
+            snapshot.put("updateGitAttempt", 0);
             return snapshot;
         }
         snapshot.put("running", instance.getIsRunning());
@@ -72,6 +74,8 @@ public class CpolarToolStarter extends Starter {
         snapshot.put("startTime", instance.updateTime > 0 ? TimeUtil.toTime(instance.updateTime) : null);
         snapshot.put("updateGitTime", instance.getUpdateGitTime());
         snapshot.put("updateGitSuccess", instance.getIsUpdateGit());
+        snapshot.put("updateGitRunning", instance.getIsGitRunning());
+        snapshot.put("updateGitAttempt", instance.getGitAttempt());
         try {
             CpolarSetting setting = ConfigKit.get(CpolarSetting.class);
             if (setting != null) {
@@ -182,6 +186,16 @@ public class CpolarToolStarter extends Starter {
     @JmxAttribute(name = "isUpdateGitSuccess", desc = "是否更新Git文件成功")
     public boolean getIsUpdateGit() {
         return cpolarStarter.isUpdateGitSuccess();
+    }
+
+    @JmxAttribute(name = "isGitRunning", desc = "Git同步是否进行中（含重试等待）")
+    public boolean getIsGitRunning() {
+        return cpolarStarter.isGitRunning();
+    }
+
+    @JmxAttribute(name = "gitAttempt", desc = "Git同步当前尝试次数")
+    public int getGitAttempt() {
+        return cpolarStarter.getGitAttempt().get();
     }
 
     @JmxAttribute(name = "startTime", desc = "启动/停止时间")

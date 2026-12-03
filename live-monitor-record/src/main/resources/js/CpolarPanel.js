@@ -10,11 +10,30 @@
     var lastStatus = null;
     var loading = false;
     // 启动 / 停止按钮互斥：同一时刻只显示与当前运行状态对应的那个
-    var actionButtons = {start: null, stop: null};
+    var actionButtons = {start: null, stop: null, sync: null};
 
     function syncActionButtons(running) {
         if (actionButtons.start) actionButtons.start.style.display = running ? "none" : "";
         if (actionButtons.stop) actionButtons.stop.style.display = running ? "" : "none";
+    }
+
+    // Git 同步按钮：同步进行中置灰并改文案，结束后恢复；disabled 原生阻止点击
+    function syncGitButton(running) {
+        var btn = actionButtons.sync;
+        if (!btn) return;
+        if (running) {
+            btn.disabled = true;
+            btn.textContent = "同步中…";
+            btn.style.opacity = "0.6";
+            btn.style.cursor = "not-allowed";
+            btn.classList.remove("hover:bg-gray-300");
+        } else {
+            btn.disabled = false;
+            btn.textContent = "同步 Git";
+            btn.style.opacity = "";
+            btn.style.cursor = "";
+            btn.classList.add("hover:bg-gray-300");
+        }
     }
 
     function panelRoot() {
@@ -51,6 +70,48 @@
             escapeHtml(value) + '</p></div>';
     }
 
+    // 同步中旋转动画：组件自包含注入 keyframes，不依赖 Tailwind 编译扫描
+    var SPIN_STYLE_ID = "cpolar-panel-spin-style";
+    function ensureSpinStyle() {
+        if (document.getElementById(SPIN_STYLE_ID)) return;
+        var style = document.createElement("style");
+        style.id = SPIN_STYLE_ID;
+        style.textContent = "@keyframes cpolarPanelSpin{to{transform:rotate(360deg)}}";
+        document.head.appendChild(style);
+    }
+
+    /**
+     * Git 同步卡片三态（最近一次同步状态）：
+     * 1. 同步中（含队列退避等待重试）：同步中/第N次尝试，蓝色 + 旋转图标
+     * 2. 已同步：已同步/成功，绿色 + 对勾
+     * 3. 未同步/失败：灰色
+     * 同步中优先级最高：新一轮同步进行时，即使上一轮 success 残留为 true 也显示同步中。
+     */
+    function gitSyncCard(d) {
+        var running = !!d.updateGitRunning;
+        var success = !!d.updateGitSuccess;
+        if (running) {
+            var attempt = parseInt(d.updateGitAttempt, 10);
+            if (!(attempt > 0)) attempt = 1;
+            ensureSpinStyle();
+            return '<div class="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2.5">' +
+                '<p class="text-[11px] text-gray-500 mb-1">Git 同步</p>' +
+                '<p class="text-base font-semibold break-all text-blue-600 flex items-center gap-1.5">' +
+                '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="animation:cpolarPanelSpin 1s linear infinite;transform-origin:center;flex:none">' +
+                '<path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>' +
+                '<span>同步中/第' + attempt + '次尝试</span></p></div>';
+        }
+        if (success) {
+            return '<div class="rounded-xl border border-green-200 bg-green-50/60 px-3 py-2.5">' +
+                '<p class="text-[11px] text-gray-500 mb-1">Git 同步</p>' +
+                '<p class="text-base font-semibold break-all text-green-600 flex items-center gap-1.5">' +
+                '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex:none">' +
+                '<path d="M20 6 9 17l-5-5"/></svg>' +
+                '<span>已同步/成功</span></p></div>';
+        }
+        return statCard("Git 同步", "未同步/失败", "text-gray-500");
+    }
+
     // 组件信息脱敏展示：*** 表示需要操作秘钥验证后才返回真实值
     function secureText(value, emptyText) {
         if (value === "***") {
@@ -79,6 +140,8 @@
 
         // 运行中只显示「停止穿透」，已关闭只显示「启动穿透」
         syncActionButtons(running);
+        // Git 同步进行中禁用「同步 Git」按钮，避免重复提交（后端也有防重入）
+        syncGitButton(!!d.updateGitRunning);
 
         var urlText = publicUrl ||
             (!configured ? "缺少 cpolar.setting" : (running ? "正在获取公网地址…" : "未运行"));
@@ -87,7 +150,7 @@
             '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">' +
             statCard("穿透状态", stateText, stateClass) +
             statCard("公网地址", urlText, publicUrl ? "text-primary" : "text-gray-500") +
-            statCard("Git 同步", d.updateGitSuccess ? "已同步" : "未同步/失败", d.updateGitSuccess ? "text-green-600" : "text-gray-500") +
+            gitSyncCard(d) +
             statCard("最近同步时间", d.updateGitTime || "-") +
             '</div>' +
             '<div class="rounded-xl border border-gray-200 bg-gray-50/60 px-4 py-3 mb-4 text-xs text-gray-600 leading-6">' +
@@ -136,6 +199,10 @@
     }
 
     async function runCpolarAction(action) {
+        // 同步进行中直接忽略重复点击（按钮本身已 disabled，这里再兜底一层）
+        if (action === "updateGit" && lastStatus && lastStatus.updateGitRunning) {
+            return;
+        }
         var label = actionLabelOf(action);
         var path = action === "start" ? "action/cpolarStart"
             : (action === "stop" ? "action/cpolarStop" : "action/cpolarUpdateGit");
@@ -200,7 +267,9 @@
         lastStatus = null;
         actionButtons.stop = btns && btns[1] ? btns[1] : null;
         actionButtons.start = btns && btns[3] ? btns[3] : null;
+        actionButtons.sync = btns && btns[2] ? btns[2] : null;
         syncActionButtons(false);
+        syncGitButton(false);
 
         window.onModalDismiss(stopAutoRefresh);
         loadCpolarStatus(true);

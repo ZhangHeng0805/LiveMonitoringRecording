@@ -32,6 +32,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.text.ParseException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 利用cpolar端口映射工具实现内网穿透，
@@ -63,7 +64,15 @@ public class CpolarStarter {
     // 单独业务线程池执行git操作
     private AsyncTaskQueue gitTask;
     private CronTask cronTask;
-    private volatile boolean isGitRunning = false;//git操作是否正在运行
+    @Getter
+    private volatile boolean isGitRunning = false;//git操作是否正在运行（含队列退避等待重试期间）
+    /**
+     * 当前这一轮 Git 同步已执行的尝试次数。
+     * AsyncTaskQueue 每次重试都会重新执行同一个任务体，因此在任务体入口自增即可得到“第 N 次尝试”；
+     * 新一轮同步提交前重置为 0。
+     */
+    @Getter
+    private final AtomicInteger gitAttempt = new AtomicInteger(0);
 
     public CpolarStarter() {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -243,22 +252,34 @@ public class CpolarStarter {
             return;
         }
         isGitRunning = true;
-        gitTask.submit(() -> {
-            updateGitURLFile();
-            return null;
-        }, new TaskCallback<Object>() {
-            @Override
-            public void onSuccess(Object result) {
-                log.debug("成功更新提交Git文件！");
-                isGitRunning = false;
-            }
+        gitAttempt.set(0);
+        try {
+            gitTask.submit(() -> {
+                // 队列重试时会再次进入本任务体，入口自增即当前尝试序号（首次为 1）
+                int attempt = gitAttempt.incrementAndGet();
+                log.debug("Git 同步第 {} 次尝试开始", attempt);
+                updateGitURLFile();
+                return null;
+            }, new TaskCallback<Object>() {
+                @Override
+                public void onSuccess(Object result) {
+                    log.debug("成功更新提交Git文件！共尝试 {} 次", gitAttempt.get());
+                    isGitRunning = false;
+                }
 
-            @Override
-            public void onFailure(Throwable e) {
-                isGitRunning = false;
-                highLog("更新提交Git文件失败:" + ThrowableUtil.getAllCauseMessage(e), "error");
-            }
-        });
+                @Override
+                public void onFailure(Throwable e) {
+                    isGitRunning = false;
+                    highLog("更新提交Git文件失败（共尝试 " + gitAttempt.get() + " 次）:" + ThrowableUtil.getAllCauseMessage(e), "error");
+                }
+            });
+        } catch (Exception e) {
+            // 队列未启动/拒绝提交等异常时复位，避免 isGitRunning 永久为 true 导致后续无法再触发
+            isGitRunning = false;
+            gitAttempt.set(0);
+            highLog("提交Git同步任务失败:" + ThrowableUtil.getAllCauseMessage(e), "error");
+            throw new RuntimeException("提交Git同步任务失败", e);
+        }
     }
 
 

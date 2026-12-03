@@ -94,7 +94,8 @@ public class CacheWithOnceLoadHelper<K, V> {
      */
     public V get(K key, long apiAwaitTimeoutMs) throws Exception {
         V cacheVal = cache.get(key);
-        if (cacheVal != null) {
+        boolean cacheHit = cacheVal != null;
+        if (cacheHit) {
             return cacheVal;
         }
 
@@ -111,7 +112,9 @@ public class CacheWithOnceLoadHelper<K, V> {
                 .executor(loadExecutor)
                 .build());
 
-        V val = holder.get(apiAwaitTimeoutMs);
+        // 缓存未命中说明旧值已过期，必须强制重新加载；
+        // 否则 holder 里上一次已成功完成的 future 会被复用，导致缓存过期后仍返回旧数据。
+        V val = holder.get(apiAwaitTimeoutMs, true);
         cache.put(key, val, cacheExpireMs);
         scheduleRemoveHolder(key);
         return val;
@@ -291,6 +294,14 @@ public class CacheWithOnceLoadHelper<K, V> {
         }
 
         public T get(long apiAwaitTimeoutMs) throws Exception {
+            return get(apiAwaitTimeoutMs, false);
+        }
+
+        /**
+         * @param refreshIfDone 为 true 时，即使上一次 future 已成功完成也重新加载。
+         *                      缓存未命中（已过期）必须传 true，否则会一直复用旧结果。
+         */
+        public T get(long apiAwaitTimeoutMs, boolean refreshIfDone) throws Exception {
             CompletableFuture<T> f;
             synchronized (this) {
                 long now = System.currentTimeMillis();
@@ -304,7 +315,7 @@ public class CacheWithOnceLoadHelper<K, V> {
                     }
                 }
 
-                if (future == null || (future.isDone() && future.isCompletedExceptionally())) {
+                if (future == null || (future.isDone() && (future.isCompletedExceptionally() || refreshIfDone))) {
                     future = new CompletableFuture<>();
                     f = future;
                     // 提交一轮single-flight加载任务，只占用一条executor线程
