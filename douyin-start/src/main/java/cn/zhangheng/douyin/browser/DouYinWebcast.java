@@ -20,6 +20,10 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
 import java.util.Scanner;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static cn.zhangheng.douyin.browser.DouYinBrowserUtil.*;
 
@@ -209,20 +213,18 @@ public class DouYinWebcast {
     }
 
     public static WebSocketModel getWss(DouYinRoom room) {
+        // 数据刷新阶段已经抓过 wss 时直接复用，不再为弹幕线程重新打开一次直播页
+        WebSocketModel cached = getCachedWebcastWss(room);
+        if (cached != null) {
+            log.debug("{} 复用数据页缓存的弹幕 wss，跳过页面加载", room.getId());
+            return cached;
+        }
         WebSocketModel wss = browserGetWssUrl1(room);
-//        if (room.getBrowserApi() != null && room.getBrowserApi().getHeaders() != null) {
-//            Map<String, String> headers = room.getBrowserApi().getHeaders();
-//            wss.setCookie(headers.get("cookie"));
-//            wss.setUserAgent(headers.get("user-agent"));
-//        } else {
-//            DouYinUtils utils = new DouYinUtils();
-//            wss.setCookie("ttwid=" + utils.getTtwid());
-//            wss.setUserAgent(utils.getUserAgent());
-//        }
         return wss;
     }
 
     private static WebSocketModel browserGetWssUrl1(DouYinRoom room) {
+        long sta = System.currentTimeMillis();
         String roomUrl = room.getRoomUrl();
         WebSocketModel wss = new WebSocketModel();
         if (roomUrl == null || roomUrl.trim().isEmpty()) {
@@ -231,26 +233,47 @@ public class DouYinWebcast {
         }
         MyBrowser myBrowser = PlaywrightBrowserFactory.getBrowser(room.getRoomKey(), room.getSetting().getDelayIntervalSec() * 3000L, false);
         Page page = null;
+        AtomicReference<WebSocket> targetWebSocket = new AtomicReference<>();
+        CountDownLatch webSocketLatch = new CountDownLatch(1);
+        Consumer<WebSocket> webSocketHandler = webSocket -> {
+            if (webSocket != null && webSocket.url().contains(TARGET_WSS)
+                    && targetWebSocket.compareAndSet(null, webSocket)) {
+                webSocketLatch.countDown();
+            }
+        };
         try {
-
-            page = myBrowser.newPage(DouYinBrowserUtil.getDouyinFingerprintScript());
+            page = myBrowser.newPage(null);
             setRoomCookie(room, myBrowser);
-            BrowserUtil.navigatePage(room.getRoomUrl(), page, WaitUntilState.DOMCONTENTLOADED);
-            //提取界面信息
-            boolean success = extractRoomInfo(room, page);
-            if (success && room.isLiving()) {
-                WebSocket webSocket;
-                try {
-                    webSocket = BrowserUtil.waitForTargetWebSocket(page, TARGET_WSS, 10_000);
-                } catch (Exception e) {
-                    log.info("页面刷新，重新监听请求！");
-                    page.reload(new Page.ReloadOptions().setTimeout(10_000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
-                    webSocket = BrowserUtil.waitForTargetWebSocket(page, TARGET_WSS, 15_000);
-                }
+            // 先挂 WebSocket 监听，再导航；否则连接通常已经建立，waitForWebSocket 只能等到超时
+            page.onWebSocket(webSocketHandler);
+            boolean navigated = BrowserUtil.navigatePage(room.getRoomUrl(), page, WaitUntilState.DOMCONTENTLOADED);
+            if (!navigated) return wss;
 
+            // 先等 WebSocket，再解析页面状态。能拿到连接本身就说明直播间在开播，
+            // 这样正常路径不需要再读一遍整页 content。
+            WebSocket webSocket = await(targetWebSocket, webSocketLatch, 6_000);
+            if (webSocket == null) {
+                boolean success = room.isLiving();
+                if (!success) {
+                    success = Boolean.TRUE.equals(extractRoomInfo(room, page));
+                }
+                webSocket = targetWebSocket.get();
+                if (webSocket == null && success && room.isLiving()) {
+                    log.info("页面未捕获到弹幕 WebSocket，重新监听！");
+                    page.reload(new Page.ReloadOptions().setTimeout(8_000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
+                    webSocket = await(targetWebSocket, webSocketLatch, 4_000);
+                }
+            }
+            if (webSocket != null) {
+                room.setLiving(true);
                 wss.setUserAgent(myBrowser.getContent().getUserAgent());
                 wss.setUrl(webSocket.url());
                 wss.setCookie(BrowserUtil.toCookieStr(page.context().cookies()));
+                cacheWebcastWss(room, myBrowser, page, webSocket);
+            } else {
+                log.warn("未能捕获弹幕 WebSocket：{}", room.getRoomUrl());
+                // 没有 wss 时再确认一次状态，避免弹幕线程对已下播页面继续重试
+                extractRoomInfo(room, page);
             }
             navigateAfterHandle(myBrowser);
         } catch (PlaywrightException pe) {
@@ -259,9 +282,29 @@ public class DouYinWebcast {
         } catch (Exception e) {
             log.error("获取直播弹幕wss失败！{}", e.getMessage());
         } finally {
+            if (page != null) {
+                try {
+                    page.offWebSocket(webSocketHandler);
+                } catch (Exception ignored) {
+                }
+            }
             myBrowser.closePage(page);
+            log.debug("直播间[{}]获取弹幕 wss 耗时 {}ms", room.getId(), System.currentTimeMillis() - sta);
         }
         return wss;
+    }
+
+    private static <T> T await(AtomicReference<T> ref, CountDownLatch latch, long timeoutMs) {
+        T value = ref.get();
+        if (value != null) {
+            return value;
+        }
+        try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return ref.get();
     }
 
 //    public static WebSocketModel browserGetWssUrl2(DouYinRoom room) {

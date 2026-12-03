@@ -6,6 +6,7 @@ import cn.zhangheng.browser.factory.MyBrowser;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.browser.util.BrowserUtil;
 import cn.zhangheng.douyin.bean.DouYinRoom;
+import cn.zhangheng.record.WebSocketModel;
 import com.microsoft.playwright.*;
 import com.microsoft.playwright.options.LoadState;
 import com.zhangheng.util.RandomUtil;
@@ -38,6 +39,12 @@ public class DouYinBrowserUtil {
      */
     public static final int AVATAR_SEARCH_WINDOW = 600;
     public static final String TARGET_REQUEST_PREFIX = "https://live.douyin.com/webcast/room/web/enter/";
+    public static final String TARGET_WSS = ".douyin.com/webcast/im/push/v2/";
+    /**
+     * 页面已经抓到的弹幕 wss 缓存时间：数据刷新和弹幕启动通常只间隔几秒，
+     * 这个缓存可以省掉弹幕线程再完整加载一次直播页。
+     */
+    public static final long WEBCAST_WSS_CACHE_MS = 5 * 60_000L;
 
 
     public static void setRoomCookie(DouYinRoom room, MyBrowser myBrowser) {
@@ -62,6 +69,67 @@ public class DouYinBrowserUtil {
     public static boolean extractLivingStatus(String pageSource) {
         String status = extractStr(pageSource, STATUS_STR_PATTERN, null);
         return "2".equals(status);
+    }
+
+    /**
+     * 把页面里已经建立的弹幕 WebSocket 固化成可直连的模型。
+     * Cookie 必须在页面导航完成后取，避免拿到半初始化的上下文 Cookie。
+     */
+    public static WebSocketModel buildWebcastWss(MyBrowser browser, Page page, WebSocket webSocket) {
+        if (browser == null || page == null || webSocket == null) {
+            return null;
+        }
+        try {
+            String url = webSocket.url();
+            if (StrUtil.isBlank(url) || !url.contains(TARGET_WSS)) {
+                return null;
+            }
+            String userAgent = browser.getContent().getUserAgent();
+            String cookie = BrowserUtil.toCookieStr(page.context().cookies());
+            if (StrUtil.isBlank(userAgent) || StrUtil.isBlank(cookie)) {
+                return null;
+            }
+            WebSocketModel model = new WebSocketModel();
+            model.setUrl(url);
+            model.setUserAgent(userAgent);
+            model.setCookie(cookie);
+            return model;
+        } catch (Exception e) {
+            log.debug("提取弹幕 wss 失败：{}", e.getMessage());
+            return null;
+        }
+    }
+
+    public static void cacheWebcastWss(DouYinRoom room, MyBrowser browser, Page page, WebSocket webSocket) {
+        WebSocketModel model = buildWebcastWss(browser, page, webSocket);
+        if (model == null || !model.isUse()) {
+            return;
+        }
+        room.setWebcastWss(model);
+        room.setWebcastWssTime(System.currentTimeMillis());
+        log.debug("{} 已缓存弹幕 wss，后续启动弹幕可直接复用", room.getId());
+    }
+
+    /**
+     * 取数据刷新阶段缓存的 wss；超过缓存时间或地址失效时返回 null，让调用方回退到页面捕获。
+     */
+    public static WebSocketModel getCachedWebcastWss(DouYinRoom room) {
+        WebSocketModel model = room.getWebcastWss();
+        if (model == null || !model.isUse()) {
+            return null;
+        }
+        long cacheTime = room.getWebcastWssTime();
+        if (cacheTime <= 0 || System.currentTimeMillis() - cacheTime > WEBCAST_WSS_CACHE_MS) {
+            room.setWebcastWss(null);
+            room.setWebcastWssTime(0);
+            return null;
+        }
+        if (StrUtil.isBlank(model.getUrl()) || !model.getUrl().contains(TARGET_WSS)) {
+            room.setWebcastWss(null);
+            room.setWebcastWssTime(0);
+            return null;
+        }
+        return model;
     }
 
     public static String extractNickname(String pageSource) {

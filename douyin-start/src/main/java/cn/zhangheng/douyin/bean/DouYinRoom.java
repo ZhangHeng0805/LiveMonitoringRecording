@@ -7,6 +7,7 @@ import cn.zhangheng.browser.bean.BrowserAPI;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.Setting;
+import cn.zhangheng.record.WebSocketModel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -34,6 +35,16 @@ public class DouYinRoom extends Room {
 
     @PropIgnore
     private BrowserAPI browserApi;
+    /**
+     * 数据刷新页已经抓到的弹幕 wss，弹幕线程启动时优先复用，避免再次完整加载直播页。
+     * 不参与房间序列化，也不打进 toString，避免 Cookie 出现在日志里。
+     */
+    @PropIgnore
+    @ToString.Exclude
+    private volatile WebSocketModel webcastWss;
+    @PropIgnore
+    @ToString.Exclude
+    private volatile long webcastWssTime;
     @JmxAttribute(desc = "总观看人数")
     //总观看人数
     private volatile String totalUserStr;
@@ -107,6 +118,8 @@ public class DouYinRoom extends Room {
         setUserCountStr(null);
         setCoverList(null);
         setBrowserApi(null);
+        setWebcastWss(null);
+        setWebcastWssTime(0);
     }
 
 }

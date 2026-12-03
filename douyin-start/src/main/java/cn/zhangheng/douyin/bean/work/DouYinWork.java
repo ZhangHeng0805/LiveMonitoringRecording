@@ -1,5 +1,6 @@
 package cn.zhangheng.douyin.bean.work;
 
+import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.zhangheng.common.util.ObjectUtil;
 import cn.zhangheng.record.bean.work.Author;
@@ -30,11 +31,18 @@ public class DouYinWork extends Work {
     private String audioUrl;
 
     public void parseAuthor(JSONObject authorJsonObject) {
+        if (authorJsonObject == null) return;
         if (author == null) author = new Author();
         ObjectUtil.setIfNotNull(author::setId, authorJsonObject.getStr("short_id"));
         ObjectUtil.setIfNotNull(author::setNickname, authorJsonObject.getStr("nickname"));
         ObjectUtil.setIfNotNull(author::setIntroduction, authorJsonObject.getStr("signature"));
-        ObjectUtil.setIfNotNull(author::setAvatar, authorJsonObject.getJSONObject("avatar_thumb").getJSONArray("url_list").getStr(0));
+        JSONObject avatar = authorJsonObject.getJSONObject("avatar_thumb");
+        if (avatar != null) {
+            JSONArray urlList = avatar.getJSONArray("url_list");
+            if (urlList != null && !urlList.isEmpty()) {
+                ObjectUtil.setIfNotNull(author::setAvatar, urlList.getStr(0));
+            }
+        }
         ObjectUtil.setIfNotNull(author::setFollower_count, authorJsonObject.getInt("follower_count"));
     }
 

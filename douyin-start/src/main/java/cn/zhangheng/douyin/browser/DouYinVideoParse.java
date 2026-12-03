@@ -40,6 +40,36 @@ public class DouYinVideoParse {
     private static final String urlImagePrefix = "https://www.douyin.com/aweme/v1/web/mix/aweme/";
     private static final String urlImagePrefix2 = "https://www.douyin.com/aweme/v1/web/aweme/post/";
 
+    /**
+     * 作品 ID 提取：分享短链最终会落到 /video/{id} 或 /note/{id}
+     */
+    private static final java.util.regex.Pattern AWEME_ID_PATTERN =
+            java.util.regex.Pattern.compile("(?:video|note)/(\\d+)");
+    /**
+     * 签名页上下文单独使用一个 key，避免复用作品页解析的 Page。
+     * 这个 Page 只加载一次抖音首页，用来调用 byted_acrawler.frontierSign 生成 X-Bogus。
+     */
+    private static final String SIGNER_BROWSER_KEY = DouYinVideoParse.class.getName() + "#api-signer";
+    private static final Object SIGNER_LOCK = new Object();
+    private static volatile Page signerPage;
+
+    /**
+     * 抖音详情接口的请求脚本。frontierSign 生成签名后直接用页面同源 fetch，
+     * 这样能带上浏览器里的 Cookie / uifid 等风控参数，不再打开作品页等待接口响应。
+     */
+    private static final String API_FETCH_SCRIPT =
+            "(u) => {\n" +
+            "  try {\n" +
+            "    const s = window.byted_acrawler.frontierSign({ url: u });\n" +
+            "    const b = s && (s['X-Bogus'] || s['a_bogus']);\n" +
+            "    if (!b) return JSON.stringify({ error: '签名生成失败' });\n" +
+            "    const key = s['X-Bogus'] ? 'X-Bogus' : 'a_bogus';\n" +
+            "    const full = u + '&' + key + '=' + encodeURIComponent(b);\n" +
+            "    return fetch(full, { credentials: 'include', headers: { 'Referer': 'https://www.douyin.com/' } })\n" +
+            "      .then(async r => JSON.stringify({ status: r.status, body: await r.text() }));\n" +
+            "  } catch (e) { return JSON.stringify({ error: String(e) }); }\n" +
+            "}";
+
     private static final CacheWithOnceLoadHelper<String, DouYinWork> queryHelper;
 
     static {
@@ -102,6 +132,122 @@ public class DouYinVideoParse {
     }
 
     public static DouYinWork parse(String shareUrl) {
+        String link = DouYinUtil.extractDouyinLink(shareUrl);
+        if (link == null) {
+            throw new IllegalArgumentException("未识别到有效的抖音作品链接，请粘贴完整分享内容（含 v.douyin.com 短链）");
+        }
+        long sta = System.currentTimeMillis();
+        try {
+            // 缓存 key 本身可能就是最终的 /video/{id} 或 /note/{id}，这时不再多打一次短链
+            String finalUrl = link;
+            String awemeId = extractAwemeId(finalUrl);
+            if (StrUtil.isBlank(awemeId)) {
+                finalUrl = OkHttpShortLinkUtil.resolveShortUrl(link);
+                awemeId = extractAwemeId(finalUrl);
+            }
+            if (StrUtil.isBlank(awemeId)) {
+                throw new IllegalArgumentException("未能从作品链接中识别作品 ID：" + finalUrl);
+            }
+            DouYinWork work = parseByApi(awemeId);
+            log.info("抖音作品 API 解析完成 awemeId={} 耗时={}ms", awemeId, System.currentTimeMillis() - sta);
+            return work;
+        } catch (Exception apiError) {
+            // API 签名页初始化失败/接口风控时，保留原来的作品页兜底，避免整个功能不可用
+            log.warn("抖音作品 API 解析失败，回退页面解析：{}", apiError.getMessage());
+            return parseByPage(shareUrl);
+        }
+    }
+
+    /**
+     * 通过详情接口解析。签名由抖音首页里的 byted_acrawler.frontierSign 生成，
+     * 数据请求完全走 /aweme/v1/web/aweme/detail/，不再打开作品页。
+     */
+    private static DouYinWork parseByApi(String awemeId) {
+        Page page = getSignerPage();
+        String apiUrl = buildDetailUrl(awemeId);
+        Object result;
+        synchronized (SIGNER_LOCK) {
+            result = page.evaluate(API_FETCH_SCRIPT, apiUrl);
+        }
+        if (result == null) {
+            throw new IllegalStateException("抖音详情接口没有返回内容");
+        }
+        JSONObject response = JSONUtil.parseObj(String.valueOf(result));
+        String error = response.getStr("error");
+        if (StrUtil.isNotBlank(error)) {
+            throw new IllegalStateException("抖音详情接口请求失败：" + error);
+        }
+        int status = response.getInt("status", 0);
+        String body = response.getStr("body");
+        if (status != 200) {
+            throw new IllegalStateException("抖音详情接口返回 HTTP " + status + "，body=" + brief(body));
+        }
+        if (isBlankBody(body)) {
+            throw new IllegalStateException("抖音详情接口返回空 body，可能触发了风控");
+        }
+        return handleDetailData(body);
+    }
+
+    /**
+     * 复用同一个抖音首页 Page 做签名。Page 失效（浏览器每日重启/上下文过期）时自动重建。
+     */
+    private static Page getSignerPage() {
+        Page page = signerPage;
+        if (isSignerPageUsable(page)) return page;
+        synchronized (SIGNER_LOCK) {
+            page = signerPage;
+            if (isSignerPageUsable(page)) return page;
+            MyBrowser myBrowser = PlaywrightBrowserFactory.getBrowser(SIGNER_BROWSER_KEY, 600_000, false);
+            applyDouyinCookie(myBrowser);
+            Page newPage = myBrowser.newPage(DouYinBrowserUtil.getDouyinFingerprintScript());
+            try {
+                BrowserUtil.navigatePage("https://www.douyin.com/", newPage, WaitUntilState.DOMCONTENTLOADED);
+                newPage.waitForFunction(
+                        "() => !!(window.byted_acrawler && window.byted_acrawler.frontierSign)",
+                        null,
+                        new Page.WaitForFunctionOptions().setTimeout(10_000)
+                );
+            } catch (Exception e) {
+                try {
+                    myBrowser.closePage(newPage);
+                } catch (Exception ignored) {
+                }
+                signerPage = null;
+                throw new IllegalStateException("抖音签名页初始化失败：" + e.getMessage(), e);
+            }
+            signerPage = newPage;
+            return newPage;
+        }
+    }
+
+    private static boolean isSignerPageUsable(Page page) {
+        if (page == null) return false;
+        try {
+            return !page.isClosed() && page.url().startsWith("https://www.douyin.com/");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String extractAwemeId(String finalUrl) {
+        if (StrUtil.isBlank(finalUrl)) return null;
+        java.util.regex.Matcher matcher = AWEME_ID_PATTERN.matcher(finalUrl);
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    private static String buildDetailUrl(String awemeId) {
+        return urlVideoPrefix + "?device_platform=webapp&aid=6383&channel=channel_pc_web&aweme_id=" + awemeId
+                + "&request_source=600&origin_type=video_page&version_code=190500&version_name=19.5.0"
+                + "&cookie_enabled=true&platform=PC&browser_language=zh-CN&browser_platform=Win32"
+                + "&browser_name=Chrome&browser_version=120.0.0.0&browser_online=true&engine_name=Blink"
+                + "&engine_version=120.0.0.0&os_name=Windows&os_version=10&device_memory=8"
+                + "&downlink=9.1&effective_type=4g&round_trip_time=0";
+    }
+
+    /**
+     * 原来的作品页解析逻辑，保留为 API 失败时的兜底。
+     */
+    private static DouYinWork parseByPage(String shareUrl) {
         String link = DouYinUtil.extractDouyinLink(shareUrl);
         if (link == null) {
             throw new IllegalArgumentException("未识别到有效的抖音作品链接，请粘贴完整分享内容（含 v.douyin.com 短链）");
@@ -315,6 +461,148 @@ public class DouYinVideoParse {
         String s = data.replaceAll("\\s+", " ").trim();
         return s.length() > 160 ? s.substring(0, 160) + "…" : s;
     }
+
+    /**
+     * 解析详情接口的 aweme_detail。视频和图集共用同一个接口，图集靠 images 字段区分。
+     */
+    private static DouYinWork handleDetailData(String data) {
+        String bodyError = checkBody(data, "作品详情接口");
+        if (bodyError != null) {
+            throw new RuntimeException(bodyError);
+        }
+        JSONConfig jsonConfig = new JSONConfig();
+        jsonConfig.setIgnoreError(true);
+        JSONObject obj = JSONUtil.parseObj(data, jsonConfig);
+        if (obj.getInt("status_code") != 0) {
+            throw new RuntimeException("作品详情接口返回异常状态：" + obj.getStr("status_msg"));
+        }
+        JSONObject detail = obj.getJSONObject("aweme_detail");
+        if (detail == null) {
+            JSONObject filter = obj.getJSONObject("filter_detail");
+            if (filter != null) {
+                throw new RuntimeException(filter.getStr("notice") + "! " + filter.getStr("detail_msg"));
+            }
+            throw new RuntimeException("作品详情接口未返回 aweme_detail，可能是作品已删除或不可见");
+        }
+        JSONArray images = detail.getJSONArray("images");
+        if (images != null && !images.isEmpty()) {
+            return buildImageWork(detail);
+        }
+        return buildVideoWork(detail);
+    }
+
+    private static DouYinWork buildVideoWork(JSONObject detail) {
+        DouYinWork video = new DouYinWork(Work.Type.Video);
+        video.setTitle(titleOf(detail));
+        video.setCreateTime(TimeUtil.toTime(new Date(detail.getLong("create_time") * 1000)));
+        JSONObject author = detail.getJSONObject("author");
+        if (author != null) video.parseAuthor(author);
+        JSONObject statistics = detail.getJSONObject("statistics");
+        if (statistics != null) video.parseCounter(statistics);
+        JSONObject music = detail.getJSONObject("music");
+        if (music != null) {
+            video.setAudioUrl(firstUrl(music.getJSONObject("play_url"), "url_list"));
+        }
+
+        List<DouYinWork.Image> images = new ArrayList<>();
+        JSONObject videoObj = detail.getJSONObject("video");
+        if (videoObj != null) {
+            JSONObject cover = videoObj.getJSONObject("cover");
+            if (cover != null) {
+                DouYinWork.Image image = new DouYinWork.Image();
+                image.setUrl(firstUrl(cover, "url_list"));
+                image.setSpecifications(cover.getInt("width", 0), cover.getInt("height", 0));
+                images.add(image);
+            }
+            JSONObject dynamicCover = videoObj.getJSONObject("dynamic_cover");
+            if (dynamicCover != null) {
+                DouYinWork.Image image = new DouYinWork.Image();
+                image.setUrl(firstUrl(dynamicCover, "url_list"));
+                image.setSpecifications(dynamicCover.getInt("width", 0), dynamicCover.getInt("height", 0));
+                images.add(image);
+            }
+        }
+        if (!images.isEmpty()) video.setImages(images);
+
+        List<DouYinWork.Video> videos = new ArrayList<>();
+        if (videoObj != null) {
+            JSONObject playAddr = videoObj.getJSONObject("play_addr");
+            if (playAddr != null) {
+                Long size = playAddr.getLong("data_size");
+                String specifications = playAddr.getInt("width", 0) + " × " + playAddr.getInt("height", 0);
+                JSONArray urlList = playAddr.getJSONArray("url_list");
+                if (urlList != null) {
+                    String coverUrl = images.isEmpty() ? null : images.get(images.size() - 1).getUrl();
+                    for (int i = 0; i < urlList.size(); i++) {
+                        DouYinWork.Video vid = new DouYinWork.Video();
+                        vid.setSpecifications(specifications);
+                        vid.setSize(size);
+                        vid.setUrl(urlList.getStr(i));
+                        vid.setCover(coverUrl);
+                        videos.add(vid);
+                    }
+                }
+            }
+        }
+        if (!videos.isEmpty()) video.setVideos(videos);
+        return video;
+    }
+
+    private static DouYinWork buildImageWork(JSONObject detail) {
+        DouYinWork work = new DouYinWork(Work.Type.Image);
+        work.setTitle(titleOf(detail));
+        work.setCreateTime(TimeUtil.toTime(new Date(detail.getLong("create_time") * 1000)));
+        JSONObject author = detail.getJSONObject("author");
+        if (author != null) work.parseAuthor(author);
+        JSONObject statistics = detail.getJSONObject("statistics");
+        if (statistics != null) work.parseCounter(statistics);
+        JSONObject music = detail.getJSONObject("music");
+        if (music != null) {
+            work.setAudioUrl(firstUrl(music.getJSONObject("play_url"), "url_list"));
+        }
+
+        JSONArray imagesObj = detail.getJSONArray("images");
+        List<DouYinWork.Image> images = new ArrayList<>();
+        List<DouYinWork.Video> videos = new ArrayList<>();
+        if (imagesObj != null) {
+            for (int i = 0; i < imagesObj.size(); i++) {
+                JSONObject img = imagesObj.getJSONObject(i);
+                DouYinWork.Image image = new DouYinWork.Image();
+                image.setUrl(firstUrl(img, "url_list"));
+                image.setSpecifications(img.getInt("width", 0), img.getInt("height", 0));
+                images.add(image);
+
+                JSONObject vid = img.getJSONObject("video");
+                if (vid != null) {
+                    JSONObject playAddr = vid.getJSONObject("play_addr");
+                    if (playAddr != null) {
+                        DouYinWork.Video video = new DouYinWork.Video();
+                        video.setUrl(firstUrl(playAddr, "url_list"));
+                        video.setSize(playAddr.getLong("data_size"));
+                        video.setSpecifications(playAddr.getInt("width", 0), playAddr.getInt("height", 0));
+                        JSONObject cover = vid.getJSONObject("cover");
+                        video.setCover(cover == null ? null : firstUrl(cover, "url_list"));
+                        videos.add(video);
+                    }
+                }
+            }
+        }
+        work.setImages(images);
+        if (!videos.isEmpty()) work.setVideos(videos);
+        return work;
+    }
+
+    private static String titleOf(JSONObject detail) {
+        String title = detail.getStr("preview_title");
+        return StrUtil.isBlank(title) ? detail.getStr("desc") : title;
+    }
+
+    private static String firstUrl(JSONObject obj, String arrayName) {
+        if (obj == null) return null;
+        JSONArray urls = obj.getJSONArray(arrayName);
+        return urls == null || urls.isEmpty() ? null : urls.getStr(0);
+    }
+
 
     private static DouYinWork handleVideoData(String data) {
         DouYinWork video = new DouYinWork(Work.Type.Video);
