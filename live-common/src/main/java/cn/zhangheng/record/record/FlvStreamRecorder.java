@@ -68,11 +68,13 @@ public class FlvStreamRecorder extends Recorder {
 
     @Override
     public String getProgressMsg() {
-        long totalMS = getTimeMs();
+        // 刚开录时还没有字节、没有时长，负数/null 一律按 0 展示，避免界面出现「-1毫秒」「-1.0 B」
+        long totalMS = Math.max(0L, getTimeMs());
+        long size = Math.max(0L, getDownloadSize());
         return "已录制: "
                 + TimeUtil.formatMSToCn((int) totalMS)
-                + " / " + FileUtil.fileSizeStr(getDownloadSize())
-                + " / " + FlvStreamRecorder.getBitrate(getDownloadSize(), totalMS) + " kbps";
+                + " / " + FileUtil.fileSizeStr(size)
+                + " / " + FlvStreamRecorder.getBitrate(size, totalMS) + " kbps";
     }
 
     @Override
@@ -296,6 +298,10 @@ public class FlvStreamRecorder extends Recorder {
      * @return
      */
     public static long getBitrate(long bytesReceived, long durationMS) {
+        // 时长为 0 时除法会得到 Infinity（强转 long 变成超大正数），这里直接给 0
+        if (bytesReceived <= 0 || durationMS <= 0) {
+            return 0L;
+        }
         return (long) ((bytesReceived * 8) / ((durationMS / 1000.0) * 1024));
     }
 

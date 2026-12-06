@@ -8,12 +8,17 @@ import cn.zhangheng.common.policy.count.FixedCountPolicy;
 import cn.zhangheng.common.util.FileTrashUtil;
 import cn.zhangheng.common.util.TimeSleepUtil;
 import cn.zhangheng.record.activation.TrialState;
+import cn.zhangheng.record.alert.AlertLevel;
+import cn.zhangheng.record.alert.AlertService;
 import cn.zhangheng.record.bean.Constant;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.bean.enums.MonitorStatus;
 import cn.zhangheng.record.bean.enums.RecordQuality;
 import cn.zhangheng.record.bean.enums.RunMode;
+import cn.zhangheng.record.health.HealthSnapshot;
+import cn.zhangheng.record.health.RecordHealthMonitor;
+import cn.zhangheng.record.health.RecordHealthProbe;
 import cn.zhangheng.record.record.Recorder;
 import cn.zhangheng.record.record.RecorderTask;
 import cn.zhangheng.record.util.LogUtil;
@@ -29,12 +34,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.awt.event.ActionEvent;
+import java.io.File;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -103,6 +110,12 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     private final AppendCountPolicy recordRetryPolicy = new AppendCountPolicy(1, 1, 10);
     private final FixedCountPolicy recorderWaitPolicy = new FixedCountPolicy(500);
     private final AtomicBoolean isForceStop = new AtomicBoolean(false);//是否强制停止
+    /** 录制异常时间戳（只保留最近一段时间的，用于健康检查判断「反复异常」） */
+    private final ConcurrentLinkedDeque<Long> recordErrorTimes = new ConcurrentLinkedDeque<>();
+    /** 本房间的告警出口，首次使用时按当前 Setting 创建 */
+    private volatile AlertService alertService;
+    /** 本房间的录制健康探针，start 时注册、退出时注销 */
+    private volatile RecordHealthProbe healthProbe;
 
     public boolean getIsRunning() {
         return isRunning.get();
@@ -114,6 +127,144 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
     public boolean getIsForceStop() {
         return isForceStop.get();
+    }
+
+    /**
+     * 告警出口：懒创建，绑定当前房间的 Setting（房间级息知地址与全局渠道各推各的）
+     */
+    protected AlertService alertService() {
+        AlertService service = alertService;
+        if (service == null) {
+            synchronized (this) {
+                service = alertService;
+                if (service == null) {
+                    service = new AlertService(setting);
+                    alertService = service;
+                }
+            }
+        }
+        return service;
+    }
+
+    /**
+     * 注册录制健康探针：状态全部从内存字段读，检查线程不会碰到播放器/浏览器
+     */
+    private void registerHealthProbe() {
+        if (room == null || !setting.isRecordHealthEnabled()) {
+            return;
+        }
+        RecordHealthProbe probe = new RecordHealthProbe() {
+            @Override
+            public String key() {
+                return (room.getPlatform() == null ? "" : room.getPlatform().getName()) + ":" + room.getId();
+            }
+
+            @Override
+            public HealthSnapshot snapshot() {
+                return buildHealthSnapshot();
+            }
+
+            @Override
+            public void restartRecording() {
+                restartRecordingForHealth();
+            }
+        };
+        healthProbe = probe;
+        RecordHealthMonitor.get().register(probe, setting);
+    }
+
+    private void unregisterHealthProbe() {
+        RecordHealthProbe probe = healthProbe;
+        healthProbe = null;
+        if (probe != null) {
+            RecordHealthMonitor.get().unregister(probe);
+        }
+    }
+
+    private HealthSnapshot buildHealthSnapshot() {
+        HealthSnapshot snapshot = new HealthSnapshot();
+        snapshot.setRoomKey((room.getPlatform() == null ? "" : room.getPlatform().getName()) + ":" + room.getId());
+        snapshot.setRoomName(room.getNickname());
+        snapshot.setPlatform(room.getPlatform() == null ? null : room.getPlatform().getName());
+        snapshot.setLiving(room.isLiving());
+        snapshot.setRecordEnabled(recordFlag.get());
+        snapshot.setStartPending(recordStartPending);
+        Recorder current = recorder;
+        snapshot.setRecorderPresent(current != null);
+        snapshot.setRecorderRunning(current != null && current.isRunning());
+        if (current != null) {
+            snapshot.setSaveFilePath(current.getSaveFilePath());
+            snapshot.setSizeBytes(Math.max(0L, current.getDownloadSize()));
+            snapshot.setTimeMs(Math.max(0L, current.getTimeMs()));
+            snapshot.setRecorderStartMs(current.getStartTime() == null ? 0L : current.getStartTime());
+        }
+        snapshot.setLastErrorMs(lastRecordFailMs);
+        snapshot.setRecentErrorCount(recentRecordErrorCount());
+        snapshot.setDiskFreeBytes(recordDiskFreeBytes(current));
+        return snapshot;
+    }
+
+    /**
+     * 统计窗口内的录制异常次数，顺手丢掉过期的时间戳，避免双端队列无限增长
+     */
+    private int recentRecordErrorCount() {
+        long windowMs = Math.max(60, setting.getRecordHealthErrorWindowSec()) * 1000L;
+        long cutoff = System.currentTimeMillis() - windowMs;
+        while (true) {
+            Long first = recordErrorTimes.peekFirst();
+            if (first == null || first >= cutoff) {
+                break;
+            }
+            recordErrorTimes.pollFirst();
+        }
+        return recordErrorTimes.size();
+    }
+
+    private void markRecordError() {
+        recordErrorTimes.addLast(System.currentTimeMillis());
+        if (recordErrorTimes.size() > 50) {
+            recordErrorTimes.pollFirst();
+        }
+    }
+
+    /**
+     * 录制目录剩余空间：优先用当前文件所在目录，其次用程序目录
+     */
+    private long recordDiskFreeBytes(Recorder current) {
+        try {
+            File dir = null;
+            if (current != null && current.getSaveFilePath() != null) {
+                dir = new File(current.getSaveFilePath()).getParentFile();
+            }
+            if (dir == null || !dir.exists()) {
+                dir = new File(System.getProperty("user.dir"));
+            }
+            return dir.getUsableSpace();
+        } catch (Exception e) {
+            return -1L;
+        }
+    }
+
+    /**
+     * 健康检查触发的自动重启：先停当前录制，再后台走原有启动流程。
+     * 不能占用检查线程做 refresh 之类的网络动作。
+     */
+    private void restartRecordingForHealth() {
+        Thread thread = new Thread(() -> {
+            try {
+                Recorder current = recorder;
+                if (current != null && current.isRunning()) {
+                    current.stop(true);
+                }
+                if (room != null && room.isLiving() && isRunning.get() && recordFlag.get()) {
+                    tryRecord(room);
+                }
+            } catch (Exception e) {
+                log.warn("健康检查自动重启录制失败：{}", ThrowableUtil.getAllCauseMessage(e));
+            }
+        }, "record-health-restart");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     public MonitorMain(Setting setting) {
@@ -135,6 +286,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     public void start(R room, boolean isRecord) {
         try {
             this.room = room;
+            // 首次进入监听时初始化场次存储（配置关闭则内部直接跳过）
+            SessionRecorder.storage();
             roomMonitor = getRoomMonitor(room);
             int i = 1;
             ExponentialCountPolicy policy = new ExponentialCountPolicy(2, 2, 20);
@@ -161,6 +314,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             isAutoRecord = isRecord;
             // 录制开关跟自动录制状态对齐：没开自动录制的房间不能因为 recordFlag 默认 true 被进度回调自动拉起录制
             recordFlag.set(isRecord);
+            // 录制健康检查：从这里开始接管本房间的「启动超时 / 停滞 / 磁盘」判定
+            registerHealthProbe();
             RoomMonitor.RoomListener<R> listener = getRoomListener(room);
             trayIconUtil.setClickListener(getClickListener());
             roomMonitor.setListener(listener);
@@ -195,6 +350,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         } finally {
             isRunning.set(false);
             status = MonitorStatus.END;
+            unregisterHealthProbe();
             if (roomMonitor != null) {
                 roomMonitor.unregisterMBean();
             }
@@ -206,6 +362,14 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
     private LogUtil logUtil = null;
     private boolean isFliestStart;
+    /**
+     * 本场监听是否已经真正发过「开播」通知。
+     * 只有它为 true 时，下播/监听结束才允许再发「已下播」，
+     * 避免程序刚启动、房间本来就是未开播状态时误发下播。
+     */
+    private volatile boolean livingNotified;
+    /** 本场监听是否已经发过「手动停止 / 异常退出」通知，避免停止入口重复触发 */
+    private final AtomicBoolean monitorStopNotified = new AtomicBoolean(false);
     // 本次 start() 内已打印过几次“开始监听”，用于抑制重复刷屏
     private int startLogCount = 0;
 
@@ -214,6 +378,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         String owner = room.getPlatform().getName() + "直播间: " + room.getNickname() + " [" + room.getId() + "]";
         trayIconUtil.setPoPTitle(room.getPlatform().getName(), room.getNickname());
         isFliestStart = true;
+        livingNotified = false;
+        monitorStopNotified.set(false);
         startLogCount = 0;
         return new M.RoomListener<R>() {
             @Override
@@ -236,14 +402,25 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             public void onStop() {
                 statistics(logUtil, room);
                 roomMonitor.stopSubtitle();//关闭弹幕
+                // 监听结束即场次结束，避免出现“永远进行中”的历史记录
+                SessionRecorder.close(room, "监听结束");
                 isRunning.set(false);
                 String msg = "直播监听结束！" + owner;
                 log.info(msg);
                 if (!getIsForceStop()) {
                     trayIconUtil.notifyMessage(msg);
-                    xiZhiSendMsg(notificationUtil, room);
-                    notificationUtil.weChatSendMsg(msg);
-                    notificationUtil.livingEndHandle();
+                    if (room.isLiving()) {
+                        // 监听停止时直播间还在播：不是真实下播，按“异常退出”走监听通知
+                        notifyMonitorStop("monitor-stop-error", "监听异常退出");
+                    } else if (livingNotified) {
+                        // 真正下播：按直播通知发送，默认息知/微信只订阅这一类
+                        livingNotified = false;
+                        notifyLivingEvent("living-end", "已下播 · " + room.getNickname(), null);
+                        notificationUtil.livingEndHandle();
+                    } else {
+                        // 从未成功开播就退出，同样不属于下播；按监听通知发送
+                        notifyMonitorStop("monitor-stop-error", "监听异常退出");
+                    }
                 }
                 exit();
             }
@@ -253,14 +430,20 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 log.info("\n{}", JSONUtil.toJsonPrettyStr(room));
                 if (state == M.State.NOT_LIVING) {
                     //未开播
+                    // 下播：把本场次收尾，下一场重新开记录
+                    SessionRecorder.close(room, "下播");
                     String msg = owner + "\n未开播，直播间监听中...";
                     trayIconUtil.notifyMessage(msg);
                     trayIconUtil.setToolTip(msg);
                     trayIconUtil.setStartLivingImage(false);
                     log.info(msg);
+                    // 这里只是“当前未开播”的状态快照（启动时也会走一遍），不是真实下播。
+                    // 真实下播统一在 onStop 里按 room.isLiving() + livingNotified 判断，避免启动误报和重复通知。
                 } else {
                     // 已开播：先切状态徽章，再处理弹幕/录制
                     trayIconUtil.setStartLivingImage(true);
+                    // 开播即建场次（重复触发不会重复建）
+                    SessionRecorder.open(room);
                     roomMonitor.startSubtitle();//开启弹幕功能
                     // 最多等 60 秒直播源：无限重试会让监听线程原地打转，房间状态从此不再推进
                     // 快手页面风控较严，不能像抖音/B站一样每秒刷新，改为按监听间隔重试
@@ -288,10 +471,10 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     String msg = owner + "，已开始直播了！";
                     log.info(msg);
                     if (isFliestStart && streamReady) {
-                        xiZhiSendMsg(notificationUtil, room);
-                        notificationUtil.weChatSendMsg(msg);
+                        notifyLivingEvent("living-start", "开播提醒 · " + room.getNickname(), null);
                         notificationUtil.livingStartHandle();
                         isFliestStart = false;
+                        livingNotified = true;
                     }
                     if (logUtil == null) {
                         logUtil = getRoomLogUtil(room);
@@ -327,6 +510,9 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
             @Override
             public void onProgress(R r) {
+                // 每个监听周期一条采样（内部按 storage.sampleIntervalSec 节流），
+                // 这里的 room 刚被刷新过，在线人数已是本轮最新值，不需要额外请求
+                SessionRecorder.sample(r);
                 String statistics = owner + "\n" + statistics(logUtil, room);
                 if (recorder != null && recorder.isRunning() && recorder.getStartTime() != null) {
                     String tooltip = "【" + recorder.getDefinition() + "】" + recorder.getProgressMsg();
@@ -359,6 +545,17 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
 
     private void completeRecordFile(String path) {
+        completeRecordFile(path, -1L, -1L, null);
+    }
+
+    /**
+     * 录制收尾：校验文件 → 按需转码 → 把最终产物写进场次历史
+     *
+     * @param path            录制产出的原始文件路径
+     * @param durationMs      录制时长，未知传 -1
+     * @param definition      录制清晰度档位，未知传 null
+     */
+    private void completeRecordFile(String path, long totalBytes, long durationMs, String definition) {
         Path srcPath = Paths.get(path);
         if (!Files.exists(srcPath) || Files.isDirectory(srcPath)) {
             log.warn("{}文件不存在，或不是一个文件", path);
@@ -379,6 +576,9 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         }
         log.info("录制文件:{},大小:{}", path, FileUtil.fileSizeStr(size));
 
+        // 转码线程里要引用，必须拿到 effectively final 的副本
+        final long fileSize = totalBytes > 0 ? totalBytes : size;
+
         if (setting.isConvertFlvToMp4()) {
             try {
                 flvToMp4 = new FlvToMp4(setting.getFfmpegPath());
@@ -394,20 +594,36 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     try {
                         log.debug("FlvToMp4视频转换完成！源文件：{} 放入回收站", path);
                         FileTrashUtil.deleteOrMoveToTrash(srcPath);
+                        // 只记录最终产物（mp4），避免同一段录像在历史里出现 flv/mp4 两条
+                        long outSize = -1;
+                        try {
+                            outSize = Files.size(Paths.get(output));
+                        } catch (IOException ignore) {
+                        }
+                        SessionRecorder.recordFile(room, output, outSize, durationMs, definition);
                         trayIconUtil.notifyMessage("录制文件保存路径：" + output);
                     } catch (IOException e) {
                         log.error("FlvToMp4视频转换完成后删除源文件失败！" + ThrowableUtil.getAllCauseMessage(e));
                     }
+                } else {
+                    // 转码失败：源文件还在，按原文件记录，避免历史里丢掉这一段
+                    SessionRecorder.recordFile(room, path, fileSize, durationMs, definition);
                 }
             });
             thread.start();
         } else {
+            SessionRecorder.recordFile(room, path, fileSize, durationMs, definition);
             trayIconUtil.notifyMessage("录制文件保存路径：" + path);
         }
     }
 
-    private RecorderTask getRecorderTask() {
-        RecorderTask.ActionListener actionListener = new RecorderTask.ActionListener() {
+    /** 当前录制清晰度档位，录制器未创建时返回 null */
+    private String currentDefinition() {
+        Recorder r = this.recorder;
+        return r == null ? null : r.getDefinition();
+    }
+
+    private RecorderTask getRecorderTask() {        RecorderTask.ActionListener actionListener = new RecorderTask.ActionListener() {
             @Override
             public void recorderStart(String url, String saveFilePath, String definition) {
                 trayIconUtil.setStartRecordStatue(true);
@@ -415,17 +631,24 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
             @Override
             public void recorderComplete(String saveFilePath, long totalBytes, long totalDurationMS) {
-                completeRecordFile(saveFilePath);
+                completeRecordFile(saveFilePath, totalBytes, totalDurationMS, currentDefinition());
                 tryRecord(room);
             }
 
             @Override
             public void recorderError(Throwable throwable, String saveFilePath) {
                 log.error("FLV录制中发生异常：{}", ThrowableUtil.getAllCauseMessage(throwable));
-                completeRecordFile(saveFilePath);
+                completeRecordFile(saveFilePath, -1L, -1L, currentDefinition());
                 if (throwable instanceof InterruptedException) {
+                    // 主动停止录制也会走到这里，不算故障，不参与健康检查计数
                     return;
                 }
+                markRecordError();
+                alertService().send(AlertLevel.WARN, AlertService.MONITOR_CATEGORY, "record-error",
+                        "录制中断 · " + (room.getNickname() == null ? room.getId() : room.getNickname()),
+                        "录制过程发生异常：" + ThrowableUtil.getAllCauseMessage(throwable) + "\n"
+                                + "文件：" + saveFilePath + "\n"
+                                + "已按退避策略安排自动重试，若短时间内反复出现会再发一条严重告警。");
                 if (isRunning.get()) {
                     long retryDelay = TimeSleepUtil.nextDelay(recordRetryPolicy);
                     if (retryDelay >= 10) {
@@ -448,7 +671,12 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     recordStartPending = false;
                 }
                 lastRecordFailMs = System.currentTimeMillis();
+                markRecordError();
                 log.error("FLV录制发生异常：" + ThrowableUtil.getAllCauseMessage(e), e);
+                alertService().send(AlertLevel.WARN, AlertService.MONITOR_CATEGORY, "record-start-fail",
+                        "录制启动失败 · " + (room.getNickname() == null ? room.getId() : room.getNickname()),
+                        "创建/启动录制器失败：" + ThrowableUtil.getAllCauseMessage(e) + "\n"
+                                + "会在下一个监听周期自动重试，若持续失败请检查直播流与录制目录。");
             }
 
             @Override
@@ -613,6 +841,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             @Override
             public boolean closeClick(ActionEvent e) {
                 setIsForceStop(true);//退出监听循环
+                notifyMonitorStop("monitor-stop-manual", "手动停止监听");
                 exit();
                 return !RunMode.FILE.equals(room.getSetting().getRunMode());//判断是否终止程序
             }
@@ -711,6 +940,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     }
 
     public void exit() {
+        unregisterHealthProbe();
         stop();
         if (recorder != null && recorder.isRunning()) {
             recordFlag.set(false);
@@ -739,7 +969,11 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         }
     }
 
-    public void xiZhiSendMsg(NotificationUtil notificationUtil, R room) {
+    /**
+     * 组装开播/下播播报文案（保留原来的 markdown 结构：标题 + 直播间/播放地址 + 页脚）。
+     * 息知、邮件、钉钉、飞书、企微都能直接读这份文本。
+     */
+    public String buildLivingMarkdown(R room) {
         String title = "**" + room.getNickname() + ", " + room.getPlatform().getName() + (room.isLiving() ? "开播了！ " + room.getTitle() : "下播了！") + "**\t\n";
         String content = "";
         if (room.isLiving()) {
@@ -751,7 +985,6 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     String qn = entry.getKey();
                     String flvUrl = entry.getValue().startsWith("http:") ? entry.getValue().replace("http:", "https:") : entry.getValue();
                     try {
-//                String encode = URLEncoder.encode(flvUrl, "UTF-8");//使用URLEncoder编码
                         String encode = EncryptUtil.enBase64Str(flvUrl);//使用Base64Encoder编码
                         String url = "https://zhangheng0805.github.io/FLVPlayer/?shared=" + encode;
                         content += "\t\n- 播放地址: [" + qn + " 纯享版 点击在线观看 可截图和录制直播](" + url + ")";
@@ -759,24 +992,75 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     }
                 }
             }
-        } else {
-//            content += "\t\n- " + statistics(null, room);
         }
-//            content += "\t\n ![直播封面](data:image/jpeg;base64," + Base64Encoder.encode(HttpUtil.downloadBytes(room.getCover())) + ")";
         String footer = "\t\n------\t\n"
                 + "\t\n **个人链接:**\t " +
                 "[微信公众号](" + Constant.WeChatOfficialAccount + ")" +
                 " / [Bilibili](https://space.bilibili.com/520318232)"
                 + " / [直播监控平台](https://zhangheng0805.github.io/LiveMonitoringRecordingPage/)"
                 + " / [程序源码](https://github.com/ZhangHeng0805/LiveMonitoringRecording)";
+        return title + content + footer;
+    }
 
-        String msg = title + content + footer;
-
+    /**
+     * 兼容旧入口：只发息知（NetWorkMain 等处仍可继续用）
+     */
+    public void xiZhiSendMsg(NotificationUtil notificationUtil, R room) {
         try {
-            notificationUtil.xiZhiSendMsg(Constant.Application, msg);
+            notificationUtil.xiZhiSendMsg(Constant.Application, buildLivingMarkdown(room));
         } catch (Exception e) {
             log.error("xiZhiSendMsg发生异常：" + ThrowableUtil.getAllCauseMessage(e));
         }
+    }
 
+    /**
+     * 非直播通知：手动停止监听 / 监听异常退出。
+     * 使用「监听通知」分类，渠道可在 notice.&lt;channel&gt;.types 里选择是否接收。
+     */
+    public void notifyMonitorStop(String code, String reason) {
+        R target = room;
+        if (target == null || !monitorStopNotified.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            String name = target.getNickname() == null ? target.getId() : target.getNickname();
+            String platform = target.getPlatform() == null ? "" : target.getPlatform().getName();
+            String title = reason + " · " + name;
+            alertService().send(AlertLevel.INFO, AlertService.MONITOR_CATEGORY, code, title,
+                    buildMonitorStopMarkdown(target, platform, reason, code), null);
+        } catch (Exception e) {
+            log.error("监听停止通知失败：{}", ThrowableUtil.getAllCauseMessage(e));
+        }
+    }
+
+    private String buildMonitorStopMarkdown(R target, String platform, String reason, String code) {
+        String name = target.getNickname() == null ? target.getId() : target.getNickname();
+        StringBuilder sb = new StringBuilder();
+        sb.append("**").append(name).append(", ").append(platform).append(" ").append(reason).append("**\n\n");
+        if (target.getRoomUrl() != null && !target.getRoomUrl().isEmpty()) {
+            sb.append("- 直播间地址: [点击进入直播间](").append(target.getRoomUrl()).append(")\n");
+        }
+        if ("monitor-stop-manual".equals(code)) {
+            sb.append("- 说明: 本次为手动停止监听，不代表主播真实下播。");
+        } else {
+            sb.append("- 说明: 监听线程未收到真实下播事件就退出了，请检查网络、平台状态或程序日志。");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 直播通知统一入口：开播 / 下播都从这里走多渠道，代码里不再单独调息知，
+     * 避免同一事件被推两遍。
+     */
+    protected void notifyLivingEvent(String code, String title, R room) {
+        R target = room == null ? this.room : room;
+        if (target == null) {
+            return;
+        }
+        try {
+            alertService().send(AlertLevel.INFO, AlertService.LIVE_CATEGORY, code, title, buildLivingMarkdown(target));
+        } catch (Exception e) {
+            log.error("直播通知发送失败：{}", ThrowableUtil.getAllCauseMessage(e));
+        }
     }
 }

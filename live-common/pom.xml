@@ -6,7 +6,7 @@
     <parent>
         <groupId>cn.zhangheng.record</groupId>
         <artifactId>LiveMonitoringRecording</artifactId>
-        <version>3.7</version>
+        <version>3.7.1</version>
     </parent>
 
     <groupId>cn.zhangheng.common</groupId>
@@ -17,10 +17,22 @@
             <artifactId>common-libs</artifactId>
             <version>${xxxr.version}</version>
         </dependency>
+        <!-- 场次与指标存储：SQLite 单文件库，监听过程埋点后由历史页查询 -->
+        <dependency>
+            <groupId>cn.zhangheng.common</groupId>
+            <artifactId>live-storage</artifactId>
+            <version>${xxxr.version}</version>
+        </dependency>
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
             <artifactId>okhttp</artifactId>
             <version>3.14.9</version>
+        </dependency>
+        <!-- 告警邮件渠道：SMTP 发送，JDK8 兼容版本 -->
+        <dependency>
+            <groupId>com.sun.mail</groupId>
+            <artifactId>javax.mail</artifactId>
+            <version>1.6.2</version>
         </dependency>
     </dependencies>
 

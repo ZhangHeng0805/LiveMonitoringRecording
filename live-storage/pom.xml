@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>cn.zhangheng.record</groupId>
+        <artifactId>LiveMonitoringRecording</artifactId>
+        <version>3.7.1</version>
+    </parent>
+
+    <groupId>cn.zhangheng.common</groupId>
+    <artifactId>live-storage</artifactId>
+
+    <description>直播场次与指标存储：SQLite 单文件库，供各平台监听埋点与历史页查询</description>
+
+    <properties>
+        <maven.compiler.source>8</maven.compiler.source>
+        <maven.compiler.target>8</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <!-- 纯 Java + 内嵌 native 的 SQLite 驱动，无需安装数据库，shade 打包可直接带走 -->
+        <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
+            <version>3.44.1.0</version>
+        </dependency>
+    </dependencies>
+
+</project>

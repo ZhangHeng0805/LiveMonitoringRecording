@@ -3,8 +3,12 @@ package cn.zhangheng.kuaishou.bean;
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.Setting;
+import cn.zhangheng.record.util.StatNumberUtil;
 import lombok.Getter;
 import lombok.Setter;
+
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * @author: ZhangHeng
@@ -45,5 +49,28 @@ public class KuaiShouRoom extends Room {
     public String initRoomUrl() {
         this.platform = Platform.KuaiShou;
         return getPlatform().getMainUrl() + "u/" + getId();
+    }
+
+    /**
+     * 快手在线人数有「解析后 Integer」和「原始文本」两套，优先用 Integer；
+     * 点赞数一直是「1.2w」这种文本，需要解析
+     */
+    @Override
+    public Map<String, Long> getStatSnapshot() {
+        Map<String, Long> stat = new HashMap<>();
+        Long online = getOnlineCount() != null
+                ? getOnlineCount().longValue()
+                : StatNumberUtil.parse(getUserCountStr());
+        if (online != null) {
+            stat.put(STAT_ONLINE, online);
+        }
+        if (getMaxOnlineCount() != null) {
+            stat.put(STAT_PEAK, getMaxOnlineCount().longValue());
+        }
+        Long like = StatNumberUtil.parse(getLikeCount());
+        if (like != null) {
+            stat.put(STAT_LIKE, like);
+        }
+        return stat;
     }
 }

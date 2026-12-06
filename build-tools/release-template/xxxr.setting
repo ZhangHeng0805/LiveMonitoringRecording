@@ -22,6 +22,88 @@ record.openSubtitle=true
 
 # 监听间隔（秒，最小 10）
 monitor.delayIntervalSec=30
+
+# ===== 场次与指标存储（历史数据页）=====
+# 每场直播的开播时间、在线人数曲线、录制产物写入本地 SQLite，面板「直播历史数据」可查
+storage.enabled=true
+# 数据库文件（相对程序目录），首次开播自动创建
+storage.path=data/live-storage.db
+# 采样间隔（秒）：实际按监听间隔取数，这里限制最短间隔，避免把库写爆
+storage.sampleIntervalSec=30
+# 采样点保留天数，0=永久；场次与录制记录长期保留
+storage.retentionDays=180
+
+# ===== 告警推送（多渠道）=====
+# 开播/下播、手动停止/监听异常、录制健康与磁盘异常都从同一个告警出口推送，按通知类型路由到各渠道
+# 告警总开关：关闭后只写日志与托盘，不向任何外部渠道推送
+notice.enabled=true
+# 最低推送级别 INFO / WARN / ERROR（开播下播属于 INFO，只想收故障就改成 WARN）
+notice.minLevel=INFO
+# 同一条告警（同房间同类型）冷却秒数，避免录制反复异常刷屏
+notice.cooldownSec=600
+# 每天最多推送条数，0=不限
+notice.dailyLimit=200
+# 只在这些渠道推送，逗号分隔：xizhi,wecom,dingtalk,feishu,webhook,bark,mail,wechat
+# 留空=配了哪个地址就推哪个
+#notice.channels=
+# ===== 通知类型路由 =====
+# 三类：system=系统通知，monitor=监听通知，live=直播通知
+# 每个渠道可接收一种或多种类型，逗号分隔；不写/留空使用默认值
+# 默认：息知、微信客户端只收 live；其他渠道三类全收
+#notice.xiZhi.types=live
+#notice.weChat.types=live
+#notice.wecom.types=system,monitor,live
+#notice.dingtalk.types=system,monitor,live
+#notice.feishu.types=system,monitor,live
+#notice.webhook.types=system,monitor,live
+#notice.bark.types=system,monitor,live
+#notice.mail.types=system,monitor,live
+# 钉钉群机器人（安全设置选「加签」时再填 secret）
+#notice.dingtalk.webhook=https://oapi.dingtalk.com/robot/send?access_token=***
+#notice.dingtalk.secret=SEC***
+# 企业微信群机器人
+#notice.wecom.webhook=https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=***
+# 飞书群机器人
+#notice.feishu.webhook=https://open.feishu.cn/open-apis/bot/v2/hook/***
+# Bark 推送（iOS），地址里带自己的 Key
+#notice.bark.url=https://api.day.app/***
+# 通用 Webhook：POST JSON {title, content, level, category, source, ts}，可接自建服务
+#notice.webhook.url=
+# 非空时带 Authorization: Bearer <token>
+#notice.webhook.token=
+# 告警邮件（SMTP），QQ 邮箱用授权码而不是登录密码
+#notice.mail.host=smtp.qq.com
+#notice.mail.port=465
+#notice.mail.ssl=true
+#notice.mail.username=xxx@qq.com
+#notice.mail.password=授权码
+#notice.mail.from=xxx@qq.com
+#notice.mail.to=a@qq.com,b@qq.com
+# 息知（房间设置里可单独覆盖地址；默认只发 live，类型可在 notice.xiZhi.types 调整）
+#notice.xiZhi.url=
+# 微信电脑客户端（默认只发 live，类型可在 notice.weChat.types 调整）
+# 建议填唯一备注名或微信号，不要填「小王」这类会同时匹配到群聊的短词
+#notice.weChat.target=文件传输助手
+# 搜索结果第一项是「搜一搜」，默认按 1 次下方向键跳到第一个联系人；不同微信版本可改成 0-5
+#notice.weChat.searchSkip=1
+
+# ===== 录制健康检查 =====
+record.health.enabled=true
+# 检查周期（秒）
+record.health.intervalSec=60
+# 开播后录制器超过该时长仍未就绪即告警
+record.health.startupTimeoutSec=180
+# 录制文件体积在该窗口内不增长即判定停滞（推流中断、ffmpeg 卡死、磁盘写不进）
+record.health.stallWindowSec=180
+record.health.stallMinBytes=65536
+# 停滞时自动重启录制：每个场次最多 3 次、间隔 5 分钟
+record.health.autoRestart=true
+# 录制盘剩余空间低于该值（GB）告警，低于 1GB 升级为严重
+record.health.diskFreeGb=5
+# 统计窗口内录制异常次数达到阈值则判定「反复异常」
+record.health.errorLimit=3
+record.health.errorWindowSec=600
+
 # 浏览器每日低峰重启：到点关闭并重建 Chromium，清理 BrowserContext 和临时文件（默认凌晨 04:00）
 monitor.browser.dailyRestartEnabled=true
 monitor.browser.dailyRestartTime=04:00

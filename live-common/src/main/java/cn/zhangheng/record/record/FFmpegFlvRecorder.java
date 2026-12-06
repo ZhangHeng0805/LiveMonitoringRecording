@@ -42,11 +42,17 @@ public class FFmpegFlvRecorder extends Recorder {
     @Override
     public String getProgressMsg() {
         FFmpegProgress ffmpegProgress = flvDownload.getFfmpegProgress();
+        // ffmpeg 还没输出第一行进度时字段是 -1 占位值，直接透出会显示「已录制: -1毫秒 / -1.0 B / -1.0fps」，
+        // 这里统一夹到 0，界面和托盘提示都不会再出现负数
+        long timeMs = Math.max(0L, ffmpegProgress.getTimeMs());
+        long sizeByte = Math.max(0L, ffmpegProgress.getSizeByte());
+        float fps = Math.max(0F, ffmpegProgress.getFps());
+        float bitrate = Math.max(0F, ffmpegProgress.getBitrate());
         return "已录制: "
-                + TimeUtil.formatMSToCn((int) ffmpegProgress.getTimeMs()) + " / "
-                + FileUtil.fileSizeStr(ffmpegProgress.getSizeByte()) + " / "
-                + ffmpegProgress.getFps() + "fps / "
-                + ffmpegProgress.getBitrate() + "kbits/s"
+                + TimeUtil.formatMSToCn((int) timeMs) + " / "
+                + FileUtil.fileSizeStr(sizeByte) + " / "
+                + fps + "fps / "
+                + bitrate + "kbits/s"
                 ;
     }
 

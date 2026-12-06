@@ -946,7 +946,7 @@ function openRoomSettingForm(roomKey, room) {
                   </div>
                   <input type="text" id="xiZhiUrl" class="setx-input"
                          placeholder="${hasXiZhi? `已配置 ${escapeHtml(setting.xiZhiUrl)} 通知地址` : "请填写息知通知地址,例:https://xz.qqoq.net/xxx.send"}">
-                  <p class="setx-help">开播 / 下播时推送到息知，留空表示不推送。清空后保存即可关闭通知。</p>
+                  <p class="setx-help">默认只推送直播通知（开播 / 下播）；可在全局 notice.xiZhi.types 配置接收系统通知、监听通知。留空表示不推送，清空后保存即可关闭通知。</p>
                 </div>
 
                 <div class="setx-field">

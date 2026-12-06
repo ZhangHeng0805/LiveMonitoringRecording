@@ -3,7 +3,7 @@
 #       pwsh build-tools/build-release.ps1 -SkipBuild # 复用已构建的 jar
 #       pwsh build-tools/build-release.ps1 -SkipBuild -SkipZip
 param(
-    [string]$Version = '3.7',
+    [string]$Version = '3.7.1',
     [string]$FfmpegPath = '',
     [string]$ActivationToolPath = '',
     [string]$OutDir = '',

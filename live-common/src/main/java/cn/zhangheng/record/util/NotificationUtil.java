@@ -92,7 +92,10 @@ public class NotificationUtil {
             return;
         }
         try {
-            ShortcutKeys.wechatSendMsg(weChatTarget, msg);
+            boolean sent = ShortcutKeys.wechatSendMsg(weChatTarget, msg, setting.getWeChatSearchSkip());
+            if (!sent) {
+                log.warn("微信客户端未确认送达（{}），请检查联系人备注是否唯一", weChatTarget);
+            }
         } catch (InterruptedException e) {
             log.error("微信客户端发送信息失败：" + ThrowableUtil.getAllCauseMessage(e));
         }

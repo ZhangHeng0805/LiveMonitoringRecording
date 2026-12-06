@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/部署-单机单进程-success" alt="部署">
 </p>
 
-支持 **抖音 / B站 / 快手** 的直播间监控与录制，配合 [息知](https://xz.qqoq.net/) 通知平台可实现开播、下播微信通知。提供本地可视化控制台，可在不重启进程的前提下增删、启停直播间监听，并支持内网穿透远程访问。
+支持 **抖音 / B站 / 快手** 的直播间监控与录制，开播、下播和录制故障可通过 **息知 / 钉钉 / 飞书 / 企业微信 / Bark / 通用 Webhook / 邮件 / 微信客户端** 推送。提供本地可视化控制台，可在不重启进程的前提下增删、启停直播间监听，并支持内网穿透远程访问；每场直播的在线人数、留存曲线和告警记录都会落到本地 SQLite，随时回看。
 
 ## 目录
 
@@ -31,7 +31,10 @@
 | 直播状态监控（开播状态 / 观看人数 / 封面） | ✔ | ✔ | ✔ |
 | 自动录制（Java 原生 / FFmpeg 两种方式） | ✔ | ✔ | ✔ |
 | 循环监听（下播后自动重新等待下一场） | ✔ | ✔ | ✔ |
-| 开播 / 下播通知（息知推送微信） | ✔ | ✔ | ✔ |
+| 开播 / 下播通知（息知、微信客户端） | ✔ | ✔ | ✔ |
+| 多渠道录制告警（钉钉 / 飞书 / 企微 / Bark / Webhook / 邮件） | ✔ | ✔ | ✔ |
+| 录制健康检查（启动超时 / 体积停滞 / 反复异常 / 磁盘不足） | ✔ | ✔ | ✔ |
+| 场次历史、在线人数与观众留存曲线 | ✔ | ✔ | ✔ |
 | 弹幕实时采集与本地持久化 | ✔ | — | — |
 | ASS / SRT 字幕自动生成 | ✔ | — | — |
 | 可视化控制台 + 录制文件在线回放 | ✔ | ✔ | ✔ |
@@ -41,7 +44,9 @@
 - **直播监控**：实时获取直播间状态（观看人数、是否开播、封面、清晰度等），未开播按 `monitor.delayIntervalSec` 间隔轮询，最小 20 秒。
 - **直播录制**：提供两种录制方式 —— `Java 原生录制`不依赖任何外部程序，`FFmpeg 录制`支持读取录制进度；单文件超过 15G 或直播切换清晰度时自动分段，录制结束可自动转 MP4 并把源文件移入回收站。
 - **抖音弹幕**：实时获取聊天、进场、点赞、统计、在线、排名、关注、状态、送礼等消息，本地持久化保存；直播结束后可自动转换为**顶部飘动形式的 ASS 字幕**文件。`礼物信息需要配置账号 Cookie`。
-- **通知功能**：通过息知平台推送开播 / 下播消息到微信。
+- **通知功能**：开播 / 下播通过息知（可多地址）或 PC 微信客户端推送；微信发送会先清空搜索框、跳过「搜一搜」再进联系人会话，进错会话会中止发送，不会把消息粘到搜索页。
+- **告警与健康检查**：通知统一分为 **系统通知 / 监听通知 / 直播通知** 三类，每个渠道可用 `notice.<channel>.types` 选择接收哪些类型。开播、下播属于直播通知；手动停止、监听异常退出、录制健康属于监听通知；磁盘不足、测试等属于系统通知。所有渠道都受级别过滤、同类型告警冷却、每日上限约束；录制健康守护会检查启动超时、录制体积停滞、反复异常和磁盘空间，停滞时可按配置自动重启录制（每场最多 3 次）。默认为保持原有行为：息知、微信客户端只收直播通知，钉钉、飞书、企业微信、Bark、Webhook、邮件三类全收。下播告警只在本场成功发出过开播通知后触发，程序启动时房间本来未开播不会误报。
+- **历史数据**：每场直播写入本地 SQLite（`data/live-storage.db`），记录开播 / 下播、峰值在线、录制产物和告警；面板「其他链接 → 直播历史数据」可查。场次详情除了在线人数曲线，还会按「该时刻在线 ÷ 采样峰值」绘制**观众留存曲线**，并给出平均、30 分钟、收尾三个留存值。
 - **FLV 播放页**：控制台内置 `/FLVPlayer.html` 页面，可直接预览直播源；历史版本使用的独立 8000 端口已合并进控制台服务，无需额外端口。
 - **可视化界面**：实时查看各平台直播状态与录制信息，`默认端口 8005，端口占用时自动向后累加`，操作秘钥为**设备标识 ID**。
 
@@ -133,7 +138,7 @@ java -cp live-monitor-record-x.x.jar cn.zhangheng.lmr.FileModeMain ./room
 示例：
 
 ```bash
-java -cp live-monitor-record-3.6.jar cn.zhangheng.lmr.FileModeMain ./room
+java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.FileModeMain ./room
 ```
 
 **命令行单房间模式**
@@ -145,7 +150,7 @@ java -cp live-monitor-record-x.x.jar cn.zhangheng.lmr.Main [直播间ID] [是否
 示例：
 
 ```bash
-java -cp live-monitor-record-3.6.jar cn.zhangheng.lmr.Main 622216334529 true DouYin
+java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.Main 622216334529 true DouYin
 ```
 
 <details>
@@ -173,7 +178,7 @@ java -cp live-monitor-record-3.6.jar cn.zhangheng.lmr.Main 622216334529 true Dou
 
 **免安装发行版（给不需要自己装 Java 的人）**
 
-`dist/星曦向荣直播监听-3.7-win64.zip` 是可直接分发的绿色包：解压后双击 `直播监听.exe` 即可运行，内置 JRE8、ffmpeg、fat jar 与配置模板，目标机器不需要安装 Java。压缩包不含 `tools` 目录（激活工具涉及私钥，单独分发），解压后也没有 `activation.trialDays` 配置项，试用期默认 7 天。
+`dist/星曦向荣直播监听-3.7.1-win64.zip` 是可直接分发的绿色包：解压后双击 `直播监听.exe` 即可运行，内置 JRE8、ffmpeg、fat jar 与配置模板，目标机器不需要安装 Java。压缩包不含 `tools` 目录（激活工具涉及私钥，单独分发），解压后也没有 `activation.trialDays` 配置项，试用期默认 7 天。
 
 - 启动器行为：定位内置 jre 与 `lib` 下的 jar（不写死版本）、单实例检查（已在运行则提示并打开面板）、首次缺少 Playwright 浏览器时询问并自动安装、stdout/stderr 落 `logs/launcher.log`，异常用弹窗提示而不是静默退出。
 - 进程显示：真正干活的 JVM 由 `jre/bin/直播监听内核.exe`（`javaw.exe` 的副本，已用 rcedit 写入中文版本信息与图标）拉起，任务管理器里显示为“直播监听内核 / 星曦向荣直播监听内核”，不再显示 javaw 或 JDK 字样；`javaw.exe` 仍保留在 jre 里作为兜底。
@@ -252,6 +257,18 @@ pause
 3. **托盘「退出监听」**：只结束当前房间的监听，进程继续常驻（`COMMAND` 模式除外）。
 4. **强制结束**：`taskkill /f /im javaw.exe`，仅在前几种方式失效时使用，结束后需检查是否有残留的 `ffmpeg.exe` / `chromium` 进程。
 
+### 历史数据与告警
+
+- **入口**：监控面板「其他链接 → 直播历史数据」（`history.html`）。页面展示场次总数、总时长、录制总量、按天场次分布、场次明细和告警记录。
+- **数据来源**：每场直播的开播 / 下播、在线采样和录制产物都会写入本地 SQLite（`storage.path`，默认 `data/live-storage.db`）；开播后按 `storage.sampleIntervalSec` 采样在线人数。`storage.enabled=false` 时历史页为空，录制与监听不受影响。
+- **场次详情**：点任意场次打开右侧抽屉，展示开播 / 下播、时长、峰值在线、累计观看、点赞、录制文件和**在线人数曲线**；下方是**观众留存曲线**。
+- **进行中场次**：列表与详情的时长按开播时间实时走秒；录制列优先显示录制器实时状态（清晰度、已录时长、已写大小），录制文件仍以切片落库为准。
+- **留存口径**：留存率 = 该采样点在线人数 ÷ 本场采样峰值在线，采样峰值记为 100%。摘要行给出平均留存、30 分钟留存（不足 30 分钟的场次不显示）和收尾留存。这里用采样峰值而不是平台统计的 `peakOnline` 做分母，因为真实峰值常落在两个采样点之间，曲线会永远到不了 100%。
+- **告警分类**：统一为「系统通知 / 监听通知 / 直播通知」三类；开播、下播属于直播通知，手动停止、监听异常退出、录制健康属于监听通知，磁盘不足与测试推送属于系统通知。启动时会把旧库里的「直播事件 / 监听事件 / 录制健康 / 系统」自动归一，历史页按新分类筛选也能命中。
+- **告警记录**：历史页底部按时间倒序列出告警，级别与分类以徽章展示；支持按分类、级别筛选和关键词检索（标题 / 内容 / 来源），正文按 Markdown 渲染（标题、加粗、链接、行内代码、列表），链接只允许 `http(s)`。渠道发送失败时会在渠道文本里写明原因，没配外部渠道也会以「本地日志」记录。
+- **测试推送**：`POST /alert/test` 是私密接口（先换秘钥令牌），请求体可带 `{"title":"...","content":"..."}`，同步返回各渠道的发送结果，适合配好渠道后先验证一遍。该接口不受级别、冷却和每日上限限制，但受 `notice.enabled` 总开关控制。
+- **房间通知边界**：房间设置里的息知地址默认只覆盖直播通知（开播 / 下播）；手动停止监听、监听异常退出、录制故障、磁盘不足等是否发到息知，由全局 `notice.xiZhi.types` 决定，默认不发。其他渠道同理，各自按 `notice.<channel>.types` 订阅。
+
 ## 接口鉴权与远程访问
 
 控制台支持两种访问形态，鉴权统一收敛成三级令牌：
@@ -322,9 +339,9 @@ server.monitor.port=8005
 server.runMode=FILE
 # 单实例运行：true=同一目录只允许开一个，重复启动会提示并打开已有实例面板；false=允许同时开多个
 app.singleInstance=true
-# 微信客户端通用对象（通过 PC 微信自动发送，留空则关闭）
+# 微信客户端通用对象（仅开播 / 下播；通过 PC 微信自动发送，留空则关闭）
 #notice.weChat.target=文件传输助手
-# 息知通知地址，多个地址用逗号分隔
+# 息知通知地址（仅开播 / 下播），多个地址用逗号分隔
 #notice.xiZhi.url=https://xizhi.qqoq.net/***.send
 #notice.xiZhi.url=https://xizhi.qqoq.net/***.channel
 # 是否转换录制的视频（需要配置 ffmpeg）
@@ -358,6 +375,56 @@ Cookie.Bilibili=
 Cookie.DouYin=
 # 快手 Cookie
 Cookie.KuaiShou=
+# ===== 场次与指标存储（历史页）=====
+storage.enabled=true
+storage.path=data/live-storage.db
+storage.sampleIntervalSec=30
+storage.retentionDays=180
+# ===== 告警推送（多渠道）=====
+notice.enabled=true
+notice.minLevel=INFO
+notice.cooldownSec=600
+notice.dailyLimit=200
+# 留空=配了哪个地址就推哪个；可选 xizhi,wecom,dingtalk,feishu,webhook,bark,mail,wechat
+#notice.channels=
+# ===== 通知类型路由 =====
+# 三类：system=系统通知，monitor=监听通知，live=直播通知
+# 每个渠道可接收一种或多种类型，逗号分隔；不写/留空使用默认值
+# 默认：息知、微信客户端只收 live；其他渠道三类全收
+#notice.xiZhi.types=live
+#notice.weChat.types=live
+#notice.wecom.types=system,monitor,live
+#notice.dingtalk.types=system,monitor,live
+#notice.feishu.types=system,monitor,live
+#notice.webhook.types=system,monitor,live
+#notice.bark.types=system,monitor,live
+#notice.mail.types=system,monitor,live
+# 各渠道地址（配置即启用；xizhi / wechat 默认只收直播通知）
+#notice.dingtalk.webhook=
+#notice.dingtalk.secret=
+#notice.wecom.webhook=
+#notice.feishu.webhook=
+#notice.bark.url=
+#notice.webhook.url=
+#notice.webhook.token=
+#notice.mail.host=smtp.qq.com
+#notice.mail.port=465
+#notice.mail.ssl=true
+#notice.mail.username=
+#notice.mail.password=
+#notice.mail.to=
+# 微信搜索时跳过「搜一搜」等非联系人条目的次数（0-5）
+#notice.weChat.searchSkip=1
+# ===== 录制健康检查 =====
+record.health.enabled=true
+record.health.intervalSec=60
+record.health.startupTimeoutSec=180
+record.health.stallWindowSec=180
+record.health.stallMinBytes=65536
+record.health.autoRestart=true
+record.health.diskFreeGb=5
+record.health.errorLimit=3
+record.health.errorWindowSec=600
 # 模板未包含、代码仍支持的可选项，需要时手动添加
 #monitor.maxMonitorThreads=10
 #server.api.expireSec=7200
@@ -378,8 +445,33 @@ Cookie.KuaiShou=
 | `record.openSubtitle` | — | true | 是否开启弹幕记录，目前仅抖音有效 |
 | `monitor.delayIntervalSec` | — | 20 | 轮询间隔秒数，须 ≥10 |
 | `monitor.browser.headless` | — | true | 是否隐藏监听浏览器，排查取数问题时设为 `false` |
-| `notice.xiZhi.url` | — | 空 | 息知推送地址，多个地址用逗号分隔，留空不推送 |
-| `notice.weChat.target` | — | 空 | PC 微信自动发送的聊天对象（如 `文件传输助手`），留空不发送 |
+| `storage.enabled` | — | true | 是否把场次、在线采样、录制产物写入本地 SQLite；关闭后历史页为空，录制不受影响 |
+| `storage.path` | — | `data/live-storage.db` | 数据库文件路径，相对路径按程序工作目录解析，首次开播自动建库 |
+| `storage.sampleIntervalSec` | — | 30 | 在线人数采样最短间隔（秒），避免监听间隔很短时把库写爆 |
+| `storage.retentionDays` | — | 180 | 采样点保留天数，`0` 或负数表示永久保留；场次与录制记录长期保留 |
+| `notice.enabled` | — | true | 告警总开关；关闭后只写本地日志与托盘，不向任何外部渠道推送 |
+| `notice.minLevel` | — | INFO | 最低推送级别，枚举 `INFO` / `WARN` / `ERROR`；开播、下播属于 INFO，只想收故障改成 `WARN` |
+| `notice.cooldownSec` | — | 600 | 同一条告警（同房间、同类型）的冷却秒数，`0` 表示不冷却 |
+| `notice.dailyLimit` | — | 200 | 单进程每天最多推送条数，`0` 表示不限 |
+| `notice.channels` | — | 空 | 渠道白名单，逗号分隔：`xizhi,wecom,dingtalk,feishu,webhook,bark,mail,wechat`；留空表示配了哪个地址就推哪个 |
+| `notice.<channel>.types` | — | xizhi/wechat=`live`，其余=`system,monitor,live` | 每个渠道接收的通知类型，逗号分隔。`system`=系统通知，`monitor`=监听通知，`live`=直播通知；支持中文名。例如 `notice.dingtalk.types=system,monitor`、`notice.mail.types=monitor,live` |
+| `notice.xiZhi.url` | — | 空 | 息知推送地址，多个地址用逗号分隔；**默认只收直播通知**，可用 `notice.xiZhi.types` 调整 |
+| `notice.weChat.target` | — | 空 | PC 微信自动发送的聊天对象（建议填唯一备注名或微信号）；**默认只收直播通知**，可用 `notice.weChat.types` 调整 |
+| `notice.weChat.searchSkip` | — | 1 | 微信搜索结果里跳过「搜一搜」等非联系人条目的次数，范围 0-5；实测落错条目时微调 |
+| `notice.dingtalk.webhook` | — | 空 | 钉钉群机器人 Webhook；安全设置选「加签」时再配 `notice.dingtalk.secret` |
+| `notice.wecom.webhook` | — | 空 | 企业微信群机器人 Webhook |
+| `notice.feishu.webhook` | — | 空 | 飞书群机器人 Webhook |
+| `notice.bark.url` | — | 空 | Bark 推送地址，形如 `https://api.day.app/你的Key` |
+| `notice.webhook.url` / `notice.webhook.token` | — | 空 | 通用 Webhook：POST JSON `{title,content,level,category,source,ts}`；token 非空时带 `Authorization: Bearer` |
+| `notice.mail.host` / `port` / `ssl` / `username` / `password` / `from` / `to` | — | 空 / 465 / true | 告警邮件 SMTP；`to` 多个收件人用逗号分隔，QQ 邮箱的 `password` 填授权码 |
+| `record.health.enabled` | — | true | 录制健康检查总开关 |
+| `record.health.intervalSec` | — | 60 | 检查周期（秒），最小 15 |
+| `record.health.startupTimeoutSec` | — | 180 | 开播后录制器超过该时长仍未就绪即告警，最小 30 |
+| `record.health.stallWindowSec` | — | 180 | 录制体积在该窗口内增长小于阈值即判定停滞，最小 60 |
+| `record.health.stallMinBytes` | — | 65536 | 判定「仍在写盘」的最小增量字节数 |
+| `record.health.autoRestart` | — | true | 停滞时是否自动重启录制；每场最多 3 次、间隔 5 分钟 |
+| `record.health.diskFreeGb` | — | 5 | 录制盘剩余空间告警阈值（GB），低于 1GB 自动升级为 ERROR |
+| `record.health.errorLimit` / `record.health.errorWindowSec` | — | 3 / 600 | 统计窗口内录制异常达到该次数即判定「反复异常」并告警 |
 | `Cookie.Bilibili` / `Cookie.DouYin` / `Cookie.KuaiShou` | — | 空 | 支持 `file:xxx.txt` 文件引用，按平台分别配置 |
 | `living.start.shortcut` / `living.end.shortcut` | — | 空 | 开播 / 下播触发的快捷键，小写、多个用逗号分隔（如 `alt+tab,ctrl+s`） |
 | `monitor.maxMonitorThreads` | — | 10 | 同时监听上限，1-100，模板未列出需手动添加 |
@@ -427,7 +519,7 @@ Cookie.KuaiShou=
 | `setting.openSubtitle` | — | 该房间是否记录弹幕（抖音）；不填沿用全局 |
 | `setting.convertFlvToMp4` | — | 该房间录制是否转 MP4；不填沿用全局 |
 | `setting.cookie` | — | 该房间单独使用的 Cookie，会按 `platform` 自动写入对应平台 |
-| `setting.xiZhiUrl` | — | 该房间单独的息知推送地址 |
+| `setting.xiZhiUrl` | — | 该房间单独的息知推送地址，默认只推直播通知；故障类是否也推由全局 `notice.xiZhi.types` 决定 |
 | `savePath` | — | 录制目录，程序停止时按昵称重命名目录并回写，一般无需手改 |
 
 > 文件监听模式下程序会强制 `runMode=FILE`，房间文件中即使填了 `COMMAND` 也会被改回 `FILE`。
@@ -469,7 +561,8 @@ Cookie.KuaiShou=
 ├─ bilibili-start   [B站监控录制模块]
 ├─ douyin-start     [抖音监控录制模块]
 ├─ kuaishou-start   [快手监控录制模块]
-├─ live-common      [公共模块，包含核心功能与工具类]
+├─ live-common      [公共模块，包含核心功能、告警与健康检查工具类]
+├─ live-storage     [场次、在线采样与告警的 SQLite 存储层]
 ├─ browser-utils    [浏览器模块，以浏览器模拟请求]
 ├─ douyin-fetcher   [抖音直播弹幕模块，获取抖音直播弹幕]
 ├─ live-monitor-record [主程序模块，集成所有平台功能]

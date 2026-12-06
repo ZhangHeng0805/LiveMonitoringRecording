@@ -93,11 +93,20 @@ public class Setting {
     private int parseLinkPerMinute = 10;
     /**
      * 微信客户端通用对象
+     * 仅用于直播开始/结束通知，录制故障等告警不会发到这里
      */
     @PropertyValue("notice.weChat.target")
     private String weChatTarget;
     /**
+     * 微信搜索结果里需要跳过的非联系人条目数。
+     * 微信搜索面板第一项是「搜一搜」，默认 1 表示按一次下方向键跳到第一个联系人；
+     * 不同微信版本条目数可能不同，可在此微调。
+     */
+    @PropertyValue(value = "notice.weChat.searchSkip", regex = "^[0-5]$", regexMessage = "只能是 0-5 的整数")
+    private int weChatSearchSkip = 1;
+    /**
      * 息知通知地址
+     * 仅用于直播开始/结束通知（房间设置里可单独覆盖），录制故障等告警不会发到这里
      * 详情查看：https://xz.qqoq.net/
      */
     @PropertyValue("notice.xiZhi.url")
@@ -269,5 +278,247 @@ public class Setting {
     private static String defaultCookieFile(String path) {
         return new File(path).isFile() ? "file:" + path : null;
     }
+
+    // ---------------------------------------------------------------- 场次与指标存储
+
+    /**
+     * 是否把每场直播的开播时间、在线人数曲线、录制产物写入本地 SQLite。
+     * 关闭后历史页为空，录制与监听行为不受影响
+     */
+    @JmxAttribute(desc = "开启场次与指标存储")
+    @PropertyValue("storage.enabled")
+    private boolean storageEnabled = true;
+
+    /**
+     * SQLite 数据库文件路径，相对路径按程序工作目录解析
+     */
+    @JmxAttribute(desc = "场次存储数据库路径")
+    @PropertyValue("storage.path")
+    private String storagePath = "data/live-storage.db";
+
+    /**
+     * 指标采样最小间隔（秒）。监听周期可能短至 10 秒，这里节流避免把库写爆
+     */
+    @JmxAttribute(desc = "指标采样间隔（秒）")
+    @PropertyValue("storage.sampleIntervalSec")
+    private int storageSampleIntervalSec = 30;
+
+    /**
+     * 采样点保留天数（场次与录制记录长期保留），0 或负数表示永久保留
+     */
+    @JmxAttribute(desc = "指标保留天数（0为永久）")
+    @PropertyValue("storage.retentionDays")
+    private int storageRetentionDays = 180;
+
+    // ---------------------------------------------------------------- 告警推送（多渠道）
+
+    /**
+     * 告警总开关：关闭后只写本地日志与托盘提示，不再往任何外部渠道推送
+     */
+    @JmxAttribute(desc = "开启告警推送")
+    @PropertyValue("notice.enabled")
+    private boolean noticeEnabled = true;
+
+    /**
+     * 最低推送级别：INFO / WARN / ERROR。
+     * 开播、下播属于 INFO，默认 INFO 才能保持原来的开播提醒；只想收故障时改成 WARN
+     */
+    @JmxAttribute(desc = "告警最低推送级别(INFO/WARN/ERROR)")
+    @PropertyValue(value = "notice.minLevel", regex = "^(INFO|WARN|ERROR)$", regexMessage = "只能是 INFO / WARN / ERROR")
+    private String noticeMinLevel = "INFO";
+
+    /**
+     * 同一条告警（同房间同类型）的冷却秒数，避免录制反复异常时刷屏
+     */
+    @JmxAttribute(desc = "同一告警冷却秒数")
+    @PropertyValue(value = "notice.cooldownSec", regex = "^\\d+$", regexMessage = "必须是不小于0的整数")
+    private int noticeCooldownSec = 600;
+
+    /**
+     * 单个进程每天最多推送多少条，0 表示不限制
+     */
+    @JmxAttribute(desc = "告警每日上限（0为不限）")
+    @PropertyValue(value = "notice.dailyLimit", regex = "^\\d+$", regexMessage = "必须是不小于0的整数")
+    private int noticeDailyLimit = 200;
+
+    /**
+     * 只在指定渠道推送，逗号分隔：xizhi,wecom,dingtalk,feishu,webhook,bark,mail,wechat。
+     * 留空表示「配了哪个地址就推哪个」
+     */
+    @JmxAttribute(desc = "告警渠道白名单（逗号分隔，空=按配置自动）")
+    @PropertyValue("notice.channels")
+    private String noticeChannels;
+
+    /**
+     * 各渠道接收的通知类型：system=系统通知，monitor=监听通知，live=直播通知。
+     * 支持逗号分隔多选；留空使用默认值。
+     * 默认：息知、微信客户端只收 live，其余渠道 system,monitor,live 全收。
+     */
+    @PropertyValue("notice.xiZhi.types")
+    private String xizhiNoticeTypes = "live";
+
+    @PropertyValue("notice.weChat.types")
+    private String wechatNoticeTypes = "live";
+
+    @PropertyValue("notice.wecom.types")
+    private String wecomNoticeTypes = "system,monitor,live";
+
+    @PropertyValue("notice.dingtalk.types")
+    private String dingtalkNoticeTypes = "system,monitor,live";
+
+    @PropertyValue("notice.feishu.types")
+    private String feishuNoticeTypes = "system,monitor,live";
+
+    @PropertyValue("notice.webhook.types")
+    private String webhookNoticeTypes = "system,monitor,live";
+
+    @PropertyValue("notice.bark.types")
+    private String barkNoticeTypes = "system,monitor,live";
+
+    @PropertyValue("notice.mail.types")
+    private String mailNoticeTypes = "system,monitor,live";
+
+    /**
+     * 钉钉群机器人 Webhook；配置即启用
+     */
+    @JmxAttribute(desc = "钉钉机器人 Webhook")
+    @PropertyValue("notice.dingtalk.webhook")
+    private String dingtalkWebhook;
+
+    /**
+     * 钉钉机器人「加签」密钥（安全设置里选加签时填写，选自定义关键词则留空）
+     */
+    @PropertyValue("notice.dingtalk.secret")
+    private String dingtalkSecret;
+
+    /**
+     * 企业微信群机器人 Webhook
+     */
+    @JmxAttribute(desc = "企业微信机器人 Webhook")
+    @PropertyValue("notice.wecom.webhook")
+    private String wecomWebhook;
+
+    /**
+     * 飞书群机器人 Webhook
+     */
+    @JmxAttribute(desc = "飞书机器人 Webhook")
+    @PropertyValue("notice.feishu.webhook")
+    private String feishuWebhook;
+
+    /**
+     * Bark 推送地址，形如 https://api.day.app/你的Key
+     */
+    @JmxAttribute(desc = "Bark 推送地址")
+    @PropertyValue("notice.bark.url")
+    private String barkUrl;
+
+    /**
+     * 通用 Webhook：POST JSON {title, content, level, category, source, ts}，可对接自建服务
+     */
+    @JmxAttribute(desc = "通用告警 Webhook")
+    @PropertyValue("notice.webhook.url")
+    private String webhookUrl;
+
+    /**
+     * 通用 Webhook 的鉴权令牌，非空时带 Authorization: Bearer <token>
+     */
+    @PropertyValue("notice.webhook.token")
+    private String webhookToken;
+
+    @JmxAttribute(desc = "告警邮件 SMTP 服务器")
+    @PropertyValue("notice.mail.host")
+    private String mailHost;
+
+    @JmxAttribute(desc = "告警邮件 SMTP 端口")
+    @PropertyValue("notice.mail.port")
+    private int mailPort = 465;
+
+    /**
+     * SMTP 是否使用 SSL（465 端口一般开，587 端口一般用 STARTTLS 关掉此项）
+     */
+    @PropertyValue("notice.mail.ssl")
+    private boolean mailSsl = true;
+
+    @PropertyValue("notice.mail.username")
+    private String mailUsername;
+
+    @PropertyValue("notice.mail.password")
+    private String mailPassword;
+
+    /**
+     * 发件人，留空时用 username
+     */
+    @PropertyValue("notice.mail.from")
+    private String mailFrom;
+
+    /**
+     * 收件人，多个用逗号分隔
+     */
+    @JmxAttribute(desc = "告警邮件收件人（逗号分隔）")
+    @PropertyValue("notice.mail.to")
+    private String mailTo;
+
+    // ---------------------------------------------------------------- 录制健康检查
+
+    /**
+     * 录制健康检查总开关
+     */
+    @JmxAttribute(desc = "开启录制健康检查")
+    @PropertyValue("record.health.enabled")
+    private boolean recordHealthEnabled = true;
+
+    /**
+     * 检查周期（秒）
+     */
+    @JmxAttribute(desc = "录制健康检查周期（秒）")
+    @PropertyValue(value = "record.health.intervalSec", regex = "^([1-9][0-9]{0,3})$", regexMessage = "必须是 1-9999 的整数")
+    private int recordHealthIntervalSec = 60;
+
+    /**
+     * 开播后录制器迟迟没建起来的判定时长（秒）
+     */
+    @JmxAttribute(desc = "录制启动超时（秒）")
+    @PropertyValue("record.health.startupTimeoutSec")
+    private int recordHealthStartupTimeoutSec = 180;
+
+    /**
+     * 录制体积在这段时间内没有增长，判定为停滞（秒）
+     */
+    @JmxAttribute(desc = "录制停滞判定窗口（秒）")
+    @PropertyValue("record.health.stallWindowSec")
+    private int recordHealthStallWindowSec = 180;
+
+    /**
+     * 判定增长的最小字节数：小于该增量视为没在写盘
+     */
+    @PropertyValue("record.health.stallMinBytes")
+    private long recordHealthStallMinBytes = 65536L;
+
+    /**
+     * 停滞时是否自动重启录制（先停再走原来的启动流程，保持画质与文件命名逻辑不变）
+     */
+    @JmxAttribute(desc = "录制停滞时自动重启")
+    @PropertyValue("record.health.autoRestart")
+    private boolean recordHealthAutoRestart = true;
+
+    /**
+     * 录制目录剩余空间低于该值（GB）时告警，低于 1GB 升级为 ERROR
+     */
+    @JmxAttribute(desc = "录制盘剩余空间告警阈值（GB）")
+    @PropertyValue("record.health.diskFreeGb")
+    private int recordHealthDiskFreeGb = 5;
+
+    /**
+     * 一段时间内录制异常次数达到该值，判定为异常循环
+     */
+    @JmxAttribute(desc = "录制异常次数阈值")
+    @PropertyValue("record.health.errorLimit")
+    private int recordHealthErrorLimit = 3;
+
+    /**
+     * 统计录制异常次数的时间窗口（秒）
+     */
+    @PropertyValue("record.health.errorWindowSec")
+    private int recordHealthErrorWindowSec = 600;
 
 }

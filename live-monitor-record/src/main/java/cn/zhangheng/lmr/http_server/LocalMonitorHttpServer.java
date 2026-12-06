@@ -69,6 +69,7 @@ public class LocalMonitorHttpServer {
                 server.createContext("/", new TextFileHandler("index.html", "text/html"));
                 server.createContext("/DouYinVideoPares.html", new TextFileHandler("DouYinVideoPares.html", "text/html"));
                 server.createContext("/client-info-report.html", new TextFileHandler("client-info-report.html", "text/html"));
+                server.createContext("/history.html", new TextFileHandler("history.html", "text/html"));
                 server.createContext("/FLVPlayer.html", new TextFileHandler("FLVPlayer.html", "text/html"));
                 server.createContext("/img", new StreamFileHandler("/img/"));
                 server.createContext("/js", new StreamFileHandler("/js/", "text/javascript"));
@@ -81,6 +82,8 @@ public class LocalMonitorHttpServer {
                 server.createContext("/client-info", new ClientHandler("/client-info/"));
                 server.createContext("/room-recycle", new RoomRecycleHandler("/room-recycle/"));
                 server.createContext("/info", new InfoHandler("/info/"));
+                server.createContext("/history", new HistoryHandler("/history/"));
+                server.createContext("/alert", new AlertHandler("/alert/"));
                 server.createContext("/config", new ConfigHandler("/config/"));
 
             } catch (Exception e) {

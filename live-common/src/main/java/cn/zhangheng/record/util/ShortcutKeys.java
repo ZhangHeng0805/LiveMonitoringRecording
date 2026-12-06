@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 
 import java.awt.*;
 import java.awt.datatransfer.Clipboard;
+import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.KeyEvent;
 import java.util.concurrent.TimeUnit;
@@ -43,35 +44,75 @@ public class ShortcutKeys {
 
     /**
      * 微信发消息
+     * <p>
+     * 微信搜索是模糊匹配，结果列表第一项还是「搜一搜」，直接回车会进搜索聚合页而不是联系人。
+     * 这里按「清空旧关键词 → 整段粘贴 → 等结果稳定 → 跳过搜一搜 → 打开会话 → 校验输入框」的顺序操作，
+     * 校验不通过就中止并返回 false，宁可不发也不能把告警发错人。
      *
-     * @param user
-     * @param msg
-     * @throws AWTException
+     * @param user 联系人备注名 / 昵称 / 微信号，建议填唯一备注
+     * @param msg  消息内容
+     * @return 是否确认已进入该联系人的会话并发送
      */
-    public static void wechatSendMsg(String user, String msg) throws InterruptedException {
-        //打开微信CTRL+ALT+W
-        //打开搜索CTRL+F
-        execute("ctrl+alt+w,ctrl+f");
-        TimeUnit.MILLISECONDS.sleep(500);
-        //复制到剪切板
-        setClipboardString(user);
-        //粘贴
-        execute("ctrl+v");
-        TimeUnit.MILLISECONDS.sleep(1000);
-        //确认
-        execute("enter");
-        TimeUnit.MILLISECONDS.sleep(500);
+    public static boolean wechatSendMsg(String user, String msg) throws InterruptedException {
+        return wechatSendMsg(user, msg, 1);
+    }
 
-        // 复制消息到剪切板
-        setClipboardString(msg);
-        //粘贴
+    /**
+     * @param skipItems 搜索结果里「搜一搜」等非联系人条目的数量，默认 1：按一次下方向键跳到第一个联系人
+     */
+    public static boolean wechatSendMsg(String user, String msg, int skipItems) throws InterruptedException {
+        if (StrUtil.isBlank(user) || StrUtil.isBlank(msg)) {
+            log.warn("微信客户端通知跳过：联系人或消息为空");
+            return false;
+        }
+        log.info("微信客户端发送消息 -> {}：{}", user, msg);
+        // 打开微信并聚焦搜索
+        execute("ctrl+alt+w");
+        TimeUnit.MILLISECONDS.sleep(900);
+        execute("ctrl+f");
+        TimeUnit.MILLISECONDS.sleep(400);
+        // 清空上一次残留的搜索关键词，否则新旧关键词会拼在一起搜到别的人
+        execute("ctrl+a");
+        TimeUnit.MILLISECONDS.sleep(100);
+        execute("backspace");
+        TimeUnit.MILLISECONDS.sleep(150);
+        // 整段粘贴，避免中文输入法逐字上屏时被搜索联想打断
+        setClipboardString(user);
         execute("ctrl+v");
-        TimeUnit.MILLISECONDS.sleep(500);
-        //发送信息ctrl+enter
-        execute("ctrl+enter");
-        TimeUnit.MILLISECONDS.sleep(500);
-        //关闭微信
+        // 等搜索结果稳定再操作：第一项是「搜一搜」，直接回车会进搜索聚合页，
+        // 先按 direction 下键跳过这些非联系人条目，把焦点移到第一个联系人再回车
+        TimeUnit.MILLISECONDS.sleep(1500);
+        int skip = Math.max(0, Math.min(5, skipItems));
+        for (int i = 0; i < skip; i++) {
+            execute("down");
+            TimeUnit.MILLISECONDS.sleep(150);
+        }
+        execute("enter");
+        TimeUnit.MILLISECONDS.sleep(700);
+
+        // 粘贴消息后回读输入框：能读回同样内容说明确实进了聊天窗口，而不是停在搜索框
+        setClipboardString(msg);
+        execute("ctrl+v");
+        TimeUnit.MILLISECONDS.sleep(350);
+        // 清空剪切板再复制，确保读到的是输入框内容而不是上一步残留的 msg
+        setClipboardString("");
+        execute("ctrl+a");
+        execute("ctrl+c");
+        TimeUnit.MILLISECONDS.sleep(200);
+        String typed = getClipboardString();
+        if (!msg.equals(typed)) {
+            log.warn("微信客户端发送中止：没有进入[{}]的聊天窗口（可能搜到了群聊/聊天记录或没有匹配结果），本条不发送",
+                    user);
+            execute("esc");
+            shutdownProgram();
+            return false;
+        }
+        // 发送（微信默认回车发送）
+        execute("enter");
+        TimeUnit.MILLISECONDS.sleep(400);
+        // 关闭微信
         shutdownProgram();
+        return true;
     }
 
     /**
@@ -129,7 +170,7 @@ public class ShortcutKeys {
      */
     public static void execute(String shortcutKeys) {
         if (StrUtil.isBlank(shortcutKeys)) return;
-        log.info("执行快捷键：{}", shortcutKeys);
+        log.debug("执行快捷键：{}", shortcutKeys);
         String[] keys = shortcutKeys.split(",");
         for (int i = 0; i < keys.length; i++) {
             executor.executeShortcut(keys[i]);
@@ -148,5 +189,19 @@ public class ShortcutKeys {
         // 复制用户名到剪切板
         StringSelection selection1 = new StringSelection(data);
         clipboard.setContents(selection1, null);
+    }
+
+    /**
+     * 读取剪切板文本，取不到时返回空串
+     */
+    public static String getClipboardString() {
+        try {
+            Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+            Object data = clipboard.getData(DataFlavor.stringFlavor);
+            return data == null ? "" : data.toString();
+        } catch (Exception e) {
+            log.debug("读取剪切板失败：{}", e.getMessage());
+            return "";
+        }
     }
 }

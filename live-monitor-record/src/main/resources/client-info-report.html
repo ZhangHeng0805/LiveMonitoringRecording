@@ -798,7 +798,7 @@
     <header class="hd">
         <div>
             <h1>访问日志可视化</h1>
-            <p>数据源：<b>logs/client-info.log</b> · 【星曦向荣】直播监听工具 · 数据监控面板</p>
+            <p>数据源：<b id="srcFile">访问日志</b> · 【星曦向荣】直播监听工具 · 数据监控面板</p>
         </div>
         <div class="meta">
             <div><span class="badge" id="mRange">—</span></div>
@@ -924,6 +924,13 @@
         if (q) return q;
         if (location.protocol === 'file:') return null;
         return new URL('client-info/log', getMainUrl()).toString();
+    })();
+    /* 汇总接口与明细接口同源，仅最后一段不同；?api= 自定义地址时同样按 /log → /summary 推导 */
+    const SUMMARY_API = (function () {
+        if (!API_BASE) return null;
+        return API_BASE.indexOf('/log') >= 0
+            ? API_BASE.replace('/log', '/summary')
+            : API_BASE.replace(/\/$/, '') + '/summary';
     })();
     const AUTO_MS = 30000;
     /* 默认只取末尾 1000 行；limit=0 表示全量 */
@@ -1062,11 +1069,22 @@
         return fetch(apiUrl(), {cache: 'no-store', credentials: 'include', headers: headers});
     }
 
+    function fetchSummary(token) {
+        if (!SUMMARY_API) return Promise.resolve(null);
+        const headers = token ? {Authorization: 'Bearer ' + token} : {};
+        return fetch(SUMMARY_API + '?_t=' + Date.now(), {
+            cache: 'no-store', credentials: 'include', headers: headers
+        });
+    }
+
     function limitLabel() {
         return limit > 0 ? `末 ${fmt(limit)} 行` : '全量';
     }
 
     let DATA = [];
+    let SUMMARY = null;
+    // 日志文件路径由接口响应头 X-Log-File 下发，前端不再写死 logs/client-info.log
+    let LOG_FILE = '';
     const PAGE_SIZE = 18;
     let page = 1;
     let filtered = [];
@@ -1214,6 +1232,55 @@
         return out;
     }
 
+    /* 汇总接口不可用时的本地兜底：只基于当前已加载的明细，保证页面还能显示 */
+    function summarizeRows(rows) {
+        const visitors = new Set(), ips = new Set(), cities = new Set(), days = new Set();
+        const daily = new Map(), hours = new Array(24).fill(0), last24 = new Array(24).fill(0);
+        const browser = {}, os = {}, device = {}, region = {}, ipTop = {};
+        const devices = new Set(), browsers = new Set();
+        const inc = (m, k) => { if (k) m[k] = (m[k] || 0) + 1; };
+        const now = new Date();
+        rows.forEach(r => {
+            const visitor = r.cid || r.ip;
+            if (visitor) visitors.add(visitor);
+            if (r.ip) { ips.add(r.ip); inc(ipTop, r.ip); }
+            if (r.city) { cities.add(r.city); inc(region, r.city); }
+            if (r.day) {
+                days.add(r.day);
+                let d = daily.get(r.day);
+                if (!d) daily.set(r.day, d = {day: r.day, visits: 0, uv: 0, set: new Set()});
+                d.visits++;
+                if (visitor) d.set.add(visitor);
+            }
+            if (r.hour >= 0) hours[r.hour]++;
+            inc(browser, r.browser);
+            inc(os, r.os);
+            const dev = r.app ? r.device + ' / ' + r.app : r.device;
+            inc(device, dev);
+            if (r.device) devices.add(r.device);
+            if (r.browser) browsers.add(r.browser);
+            const dt = parseTs(r.t);
+            if (dt) {
+                const ago = Math.floor((now - dt) / 3600000);
+                if (ago >= 0 && ago < 24) last24[23 - ago]++;
+            }
+        });
+        const dailyList = [...daily.values()].sort((a, b) => a.day < b.day ? -1 : 1)
+            .map(d => ({day: d.day, visits: d.visits, uv: d.set.size}));
+        const dayList = [...days].sort();
+        return {
+            total: rows.length, totalLines: rows.length,
+            uniqueVisitors: visitors.size, uniqueIps: ips.size, cities: cities.size,
+            days: dayList.length, avgPerDay: dayList.length ? Math.round(rows.length / dayList.length) : 0,
+            last: rows.length ? rows[rows.length - 1].t : '',
+            range: dayList.length ? dayList[0] + ' ~ ' + dayList[dayList.length - 1] : '',
+            daily: dailyList, hours: hours, hourLast24: last24,
+            browser: browser, os: os, device: device, region: region, ipTop: ipTop,
+            devices: [...devices].sort(), browsers: [...browsers].sort(),
+            daysList: dayList.slice().reverse()
+        };
+    }
+
     /* ========== 渲染 ========== */
     function counter(keyFn) {
         const o = {};
@@ -1225,18 +1292,23 @@
     }
 
     function renderKpis() {
-        const total = DATA.length;
-        const cids = new Set(DATA.map(r => r.cid || r.ip).filter(Boolean));
-        const ips = new Set(DATA.map(r => r.ip).filter(Boolean));
-        const cities = new Set(DATA.map(r => r.city).filter(Boolean));
-        const days = new Set(DATA.map(r => r.day).filter(Boolean));
-        const last = total ? DATA[total - 1].t : '';
+        const s = SUMMARY || {};
+        const total = s.total != null ? s.total : DATA.length;
+        const cids = s.uniqueVisitors != null ? s.uniqueVisitors
+            : new Set(DATA.map(r => r.cid || r.ip).filter(Boolean)).size;
+        const ips = s.uniqueIps != null ? s.uniqueIps
+            : new Set(DATA.map(r => r.ip).filter(Boolean)).size;
+        const cities = s.cities != null ? s.cities
+            : new Set(DATA.map(r => r.city).filter(Boolean)).size;
+        const days = s.days != null ? s.days : new Set(DATA.map(r => r.day).filter(Boolean)).size;
+        const last = s.last || (DATA.length ? DATA[DATA.length - 1].t : '');
+        const avg = s.avgPerDay != null ? s.avgPerDay : (days ? Math.round(total / days) : 0);
         const kpis = [
             ['总访问次数', fmt(total), '全部请求'],
-            ['独立访客', fmt(cids.size), '按 cid 去重'],
-            ['独立 IP', fmt(ips.size), '来源 IP 去重'],
-            ['覆盖城市', fmt(cities.size), days.size + ' 天有访问'],
-            ['平均每天', fmt(days.size ? Math.round(total / days.size) : 0), '次 / 天'],
+            ['独立访客', fmt(cids), '按 cid 去重'],
+            ['独立 IP', fmt(ips), '来源 IP 去重'],
+            ['覆盖城市', fmt(cities), days + ' 天有访问'],
+            ['平均每天', fmt(avg), '次 / 天'],
             ['最近访问', last ? last.slice(5, 16) : '—', last ? last.slice(0, 10) : ''],
         ];
         $('#kpis').innerHTML = kpis.map((k, i) =>
@@ -1296,6 +1368,12 @@
     }
 
     function renderLine() {
+        if (SUMMARY && Array.isArray(SUMMARY.daily)) {
+            const days = SUMMARY.daily.map(d => d.day).filter(Boolean);
+            const vals = SUMMARY.daily.map(d => d.visits || 0);
+            drawLine($('#line-wrap'), days, vals, {color: '#6366f1', fill: '#eef0ff'});
+            return;
+        }
         const byDay = new Map();
         DATA.forEach(r => {
             if (r.day) byDay.set(r.day, (byDay.get(r.day) || 0) + 1);
@@ -1306,17 +1384,23 @@
 
     /* 独立访客趋势：每天按 cid 去重（无 cid 的老记录退回 IP），只有当天没出现过的访客才计数 */
     function renderUvTrend() {
-        const byDay = new Map();
-        DATA.forEach(r => {
-            if (!r.day) return;
-            const key = r.cid || r.ip;
-            if (!key) return;
-            let set = byDay.get(r.day);
-            if (!set) byDay.set(r.day, set = new Set());
-            set.add(key);
-        });
-        const days = [...byDay.keys()].sort();
-        const vals = days.map(d => byDay.get(d).size);
+        let days, vals;
+        if (SUMMARY && Array.isArray(SUMMARY.daily)) {
+            days = SUMMARY.daily.map(d => d.day).filter(Boolean);
+            vals = SUMMARY.daily.map(d => d.uv || 0);
+        } else {
+            const byDay = new Map();
+            DATA.forEach(r => {
+                if (!r.day) return;
+                const key = r.cid || r.ip;
+                if (!key) return;
+                let set = byDay.get(r.day);
+                if (!set) byDay.set(r.day, set = new Set());
+                set.add(key);
+            });
+            days = [...byDay.keys()].sort();
+            vals = days.map(d => byDay.get(d).size);
+        }
         drawLine($('#uv-wrap'), days, vals,
             {color: '#22c1a4', fill: '#e7f8f4', unit: '位访客'});
         // 峰值直接写在说明里，不悬停也能看到数字
@@ -1341,14 +1425,19 @@
 
     function buildHourBuckets() {
         const now = new Date();
-        const cnt = new Array(24).fill(0);
         if (hourMode === 'last24') {
-            DATA.forEach(r => {
-                const d = parseTs(r.t);
-                if (!d) return;
-                const ago = Math.floor((now - d) / 3600000); // 距今多少小时
-                if (ago >= 0 && ago < 24) cnt[23 - ago] += 1;  // 下标 0 = 23~24 小时前，23 = 当前这一小时
-            });
+            let cnt;
+            if (SUMMARY && Array.isArray(SUMMARY.hourLast24)) {
+                cnt = SUMMARY.hourLast24.slice(0, 24);
+            } else {
+                cnt = new Array(24).fill(0);
+                DATA.forEach(r => {
+                    const d = parseTs(r.t);
+                    if (!d) return;
+                    const ago = Math.floor((now - d) / 3600000); // 距今多少小时
+                    if (ago >= 0 && ago < 24) cnt[23 - ago] += 1;  // 下标 0 = 23~24 小时前，23 = 当前这一小时
+                });
+            }
             return cnt.map((v, i) => {
                 const ago = 23 - i;
                 const from = new Date(now.getTime() - (ago + 1) * 3600000);
@@ -1362,9 +1451,15 @@
                 };
             });
         }
-        DATA.forEach(r => {
-            if (r.hour >= 0) cnt[r.hour] += 1;
-        });
+        let cnt;
+        if (SUMMARY && Array.isArray(SUMMARY.hours)) {
+            cnt = SUMMARY.hours.slice(0, 24);
+        } else {
+            cnt = new Array(24).fill(0);
+            DATA.forEach(r => {
+                if (r.hour >= 0) cnt[r.hour] += 1;
+            });
+        }
         return cnt.map((v, h) => ({
             v: v,
             cap: h % 3 === 0 ? String(h) : '',
@@ -1403,7 +1498,7 @@
         }
         if (hourSel < 0 || !hourBuckets[hourSel]) {
             note.textContent = hourMode === 'clock'
-                ? '按访问时间的整点归集（0–23 时），统计全部已加载日志，不是滚动 24 小时 · 点击柱子看具体次数'
+                ? '按访问时间的整点归集（0–23 时），统计全部日志，不是滚动 24 小时 · 点击柱子看具体次数'
                 : '从当前时间往前推 24 小时，每小时一格（最右为当前小时）· 点击柱子看具体次数';
             return;
         }
@@ -1477,7 +1572,7 @@
         const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
         if (page > pages) page = pages;
         const slice = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-        $('#cnt').textContent = `共 ${fmt(DATA.length)} 条 · 命中 ${fmt(total)} 条`;
+        $('#cnt').textContent = `共 ${fmt(SUMMARY && SUMMARY.total != null ? SUMMARY.total : DATA.length)} 条 · 命中 ${fmt(total)} 条`;
         $('#empty').hidden = total !== 0;
         $('#rows').innerHTML = slice.map(r => {
             // 手机上地区/终端/系统/浏览器四列被隐藏，改在标题下用一行小字合并展示
@@ -1547,18 +1642,22 @@
     }
 
     function renderAll() {
+        const s = SUMMARY || {};
         renderKpis();
         renderLine();
         renderUvTrend();
         renderHours();
-        renderDonut($('#browser'), counter(r => r.browser));
-        renderBars($('#os'), counter(r => r.os), 6);
-        renderBars($('#device'), counter(r => r.app ? r.device + ' / ' + r.app : r.device), 6);
-        renderBars($('#region'), counter(r => r.city || r.geo), 10);
-        renderBars($('#ipTop'), counter(r => r.ip), 10);
-        const devs = [...new Set(DATA.map(r => r.device).filter(Boolean))].sort();
-        const brs = [...new Set(DATA.map(r => r.browser).filter(Boolean))].sort();
-        const dys = [...new Set(DATA.map(r => r.day).filter(Boolean))].sort().reverse();
+        renderDonut($('#browser'), s.browser || counter(r => r.browser));
+        renderBars($('#os'), s.os || counter(r => r.os), 6);
+        renderBars($('#device'), s.device || counter(r => r.app ? r.device + ' / ' + r.app : r.device), 6);
+        renderBars($('#region'), s.region || counter(r => r.city || r.geo), 10);
+        renderBars($('#ipTop'), s.ipTop || counter(r => r.ip), 10);
+        const devs = (s.devices || [...new Set(DATA.map(r => r.device).filter(Boolean))]).slice();
+        const brs = (s.browsers || [...new Set(DATA.map(r => r.browser).filter(Boolean))]).slice();
+        const dys = (s.daysList || [...new Set(DATA.map(r => r.day).filter(Boolean))]).slice();
+        devs.sort();
+        brs.sort();
+        if (!s.daysList) dys.sort().reverse();
         fillSelect($('#fDev'), devs);
         fillSelect($('#fBr'), brs);
         fillSelect($('#fDay'), dys);
@@ -1593,15 +1692,48 @@
     async function load(opts) {
         const manual = !!(opts && opts.manual);
         const btn = $('#btnRefresh');
-        setStatus('', '正在拉取 logs/client-info.log（' + limitLabel() + '）…');
+        setStatus('', '正在拉取访问汇总与日志明细（' + limitLabel() + '）…');
         btn.disabled = true;
         try {
             if (!API_BASE) throw new Error('当前以 file:// 打开，浏览器不允许请求后端接口');
             let token = hasSecretToken() ? readSecretToken().token : null;
+            let authAttempted = false;
+
+            // 汇总接口和明细接口都是私密接口；先拉汇总，401/403 时统一换一次令牌
+            let sres = null;
+            try {
+                sres = await fetchSummary(token);
+            } catch (e) {
+                // 汇总接口失败不阻断明细加载，下面会用本地兜底
+            }
+            if (sres && (sres.status === 401 || sres.status === 403)) {
+                authAttempted = true;
+                token = await requestSecretToken(manual || !DATA.length,
+                    token ? '秘钥令牌已失效，请重新验证操作秘钥' : '');
+                if (token) {
+                    try { sres = await fetchSummary(token); } catch (e) { sres = null; }
+                }
+            }
+            let summaryData = null;
+            if (sres && sres.ok) {
+                try {
+                    const body = await sres.json();
+                    if (body && body.code === 0 && body.data) summaryData = body.data;
+                } catch (e) {
+                }
+            }
+            // 汇总里也带活动文件路径，明细接口 404 时页面仍能显示真实路径
+            if (summaryData && summaryData.file) {
+                LOG_FILE = summaryData.file;
+                const src = $('#srcFile');
+                if (src) src.textContent = LOG_FILE;
+            }
+
             let res = await fetchLog(token);
-            if (res.status === 401 || res.status === 403) {
+            if ((res.status === 401 || res.status === 403) && !authAttempted) {
                 // 私密接口：没有令牌或令牌失效 → 用记住的秘钥静默换；
                 // 手动刷新/首次加载才弹「操作验证」，后台自动刷新不打扰
+                authAttempted = true;
                 token = await requestSecretToken(manual || !DATA.length,
                     token ? '秘钥令牌已失效，请重新验证操作秘钥' : '');
                 if (token) res = await fetchLog(token);
@@ -1610,16 +1742,23 @@
             const text = await res.text();
             const rows = parseLog(text);
             if (!rows.length) throw new Error('日志为空或格式未识别');
-            const days = rows.map(r => r.day).filter(Boolean).sort();
+            DATA = rows;
+            SUMMARY = summaryData || summarizeRows(rows);
             const headerTotal = +(res.headers.get('X-Log-Total-Lines') || 0);
             const loaded = +(res.headers.get('X-Log-Lines') || text.split('\n').filter(s => s.trim()).length);
             const modMs = +(res.headers.get('X-Log-Modified') || 0);
-            DATA = rows;
+            const summaryModified = +(SUMMARY.modified || 0);
+            const headerFile = res.headers.get('X-Log-File');
+            if (headerFile) {
+                LOG_FILE = headerFile;
+                const src = $('#srcFile');
+                if (src) src.textContent = LOG_FILE;
+            }
             setMeta(rows, {
-                range: days.length ? days[0] + ' ~ ' + days[days.length - 1] : '',
-                lines: headerTotal || loaded,
+                range: SUMMARY.range || '',
+                lines: SUMMARY.totalLines || SUMMARY.total || headerTotal || loaded,
                 loaded: loaded,
-                modified: modMs ? fmtTime(modMs) : ''
+                modified: summaryModified ? fmtTime(summaryModified) : (modMs ? fmtTime(modMs) : '')
             });
             renderAll();
             setBanner('');
@@ -1631,7 +1770,7 @@
             if (String(msg).indexOf('403') >= 0) {
                 setBanner('访问日志属于私密接口，读取需要秘钥令牌。请点击右上角「刷新」完成操作验证；若已在验证框中取消，可再次刷新重新输入操作秘钥。');
             } else {
-                setBanner('无法获取 logs/client-info.log（' + msg + '）。请确认服务已启动，并通过 http://<主机>:<端口>/client-info-report.html 打开本页；直接用本地文件打开无法访问接口。');
+                setBanner('无法获取 ' + (LOG_FILE || '访问日志文件') + '（' + msg + '）。请确认服务已启动，并通过 http://<主机>:<端口>/client-info-report.html 打开本页；直接用本地文件打开无法访问接口。');
             }
             if (!DATA.length) {
                 setMeta([], {range: '', lines: 0, loaded: 0, modified: ''});

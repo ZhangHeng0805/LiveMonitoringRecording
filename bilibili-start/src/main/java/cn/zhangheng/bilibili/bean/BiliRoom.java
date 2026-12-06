@@ -67,6 +67,19 @@ public class BiliRoom extends Room {
         }
     }
 
+    /**
+     * B站三项都是现成数值，直接映射；人气值（viewers）作为累计观看口径
+     */
+    @Override
+    public Map<String, Long> getStatSnapshot() {
+        Map<String, Long> stat = new java.util.HashMap<>();
+        stat.put(STAT_ONLINE, (long) getOnlineCount());
+        stat.put(STAT_PEAK, (long) getMaxOnlineCount());
+        stat.put(STAT_TOTAL, (long) getViewers());
+        stat.put(STAT_LIKE, getLikeCount());
+        return stat;
+    }
+
     @Override
     public void initSetting(Setting setting) {
         // 直播间自己的 Cookie 优先，不能被全局配置覆盖

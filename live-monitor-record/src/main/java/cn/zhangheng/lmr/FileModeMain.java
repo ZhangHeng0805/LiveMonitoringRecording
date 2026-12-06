@@ -491,6 +491,7 @@ public class FileModeMain {
         MonitorMain<?, ?> monitorMain = main == null ? null : main.getMonitorMain();
         if (monitorMain != null) {
             monitorMain.setIsForceStop(true);
+            monitorMain.notifyMonitorStop("monitor-stop-manual", "手动停止监听");
             monitorMain.exit();
         }
         endMonitor(model);

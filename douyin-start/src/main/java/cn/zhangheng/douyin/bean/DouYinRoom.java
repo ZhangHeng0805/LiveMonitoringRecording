@@ -7,6 +7,7 @@ import cn.zhangheng.browser.bean.BrowserAPI;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.Setting;
+import cn.zhangheng.record.util.StatNumberUtil;
 import cn.zhangheng.record.WebSocketModel;
 import lombok.Getter;
 import lombok.Setter;
@@ -98,6 +99,24 @@ public class DouYinRoom extends Room {
     public String initRoomUrl() {
         this.platform = Platform.DouYin;
         return getPlatform().getMainUrl() + getId();
+    }
+
+    /**
+     * 抖音页面统计是「1.2万」这类中文单位文本，统一解析成数值供存储使用
+     */
+    @Override
+    public Map<String, Long> getStatSnapshot() {
+        Map<String, Long> stat = new HashMap<>();
+        putIfNotNull(stat, STAT_ONLINE, StatNumberUtil.parse(getUserCountStr()));
+        putIfNotNull(stat, STAT_TOTAL, StatNumberUtil.parse(getTotalUserStr()));
+        putIfNotNull(stat, STAT_LIKE, getLikeCount());
+        return stat;
+    }
+
+    private static void putIfNotNull(Map<String, Long> target, String key, Long value) {
+        if (value != null) {
+            target.put(key, value);
+        }
     }
 
     @Override

@@ -32,7 +32,12 @@ function buildSearchText(item) {
 function recordField(msg, index) {
     if (!msg || typeof msg !== "string") return "-";
     const arr = msg.split(" / ");
-    return arr[index] !== undefined && arr[index] !== "" ? arr[index] : "-";
+    const value = arr[index];
+    if (value === undefined || value === "") return "-";
+    // 兜底：录制刚启动时后端可能还拿不到进度，出现 -1 这类占位值时显示成 0，不把负数摆到界面上
+    return value.replace(/-\s*\d+(?:\.\d+)?/g, function (match) {
+        return match.replace("-", "").replace(/^[\d.]+/, "0");
+    });
 }
 
 //创建直播间卡片头部

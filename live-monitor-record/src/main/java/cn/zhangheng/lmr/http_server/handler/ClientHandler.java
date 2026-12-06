@@ -11,7 +11,7 @@ import cn.zhangheng.record.httpServer.router.Endpoint;
 import cn.zhangheng.record.httpServer.router.RequestContext;
 import cn.zhangheng.record.httpServer.util.JWTUtil;
 import cn.zhangheng.lmr.http_server.util.AuthResolvers;
-import com.zhangheng.log.AsyncBatchLogger;
+import cn.zhangheng.lmr.util.AccessLogStore;
 import com.zhangheng.util.TimeUtil;
 import com.sun.net.httpserver.Headers;
 import org.slf4j.Logger;
@@ -19,8 +19,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
@@ -42,12 +40,10 @@ public class ClientHandler extends AnnotationHandler {
     private static final Logger log = LoggerFactory.getLogger(ClientHandler.class);
     /** 日志接口默认只返回末尾这么多行，避免日志持续增长后一次拉全量 */
     private static final int DEFAULT_LOG_TAIL_LINES = 1000;
-    private final AsyncBatchLogger logger;
-    private final Path logPath = Paths.get("logs/client-info.log");
-
-    {
-        logger = new AsyncBatchLogger(logPath);
-    }
+    /** 活动日志在新目录；旧版本写的 logs/client-info.log 启动时一次性补进归档 */
+    private final AccessLogStore store = new AccessLogStore(
+            Paths.get("logs/access_log/client-info.log"),
+            Paths.get("logs/client-info.log"));
 
     public ClientHandler(String prefix) {
         super(prefix, AuthResolvers.defaults());
@@ -87,8 +83,7 @@ public class ClientHandler extends AnnotationHandler {
      */
     @Endpoint(value = "/log", auth = AuthPolicy.PRIVATE)
     public void logContent(RequestContext ctx) throws IOException {
-        Path path = logPath;
-        if (!Files.exists(path)) {
+        if (!store.hasAnyFile()) {
             ctx.exchange().sendResponseHeaders(404, -1);
             return;
         }
@@ -100,11 +95,14 @@ public class ClientHandler extends AnnotationHandler {
             } catch (NumberFormatException ignored) {
             }
         }
-        List<String> all = Files.readAllLines(path, StandardCharsets.UTF_8);
-        List<String> lines = all;
-        if (maxLines > 0 && all.size() > maxLines) {
-            lines = all.subList(all.size() - maxLines, all.size());
+
+        AccessLogStore.Tail tail = store.tail(maxLines);
+        if (tail == null) {
+            ctx.exchange().sendResponseHeaders(404, -1);
+            return;
         }
+        Map<String, Object> summary = store.summary();
+        List<String> lines = tail.getLines();
         // 保留一个空行，避免末行被前端 split 吞掉
         String text = String.join("\n", lines) + "\n";
         byte[] body = text.getBytes(StandardCharsets.UTF_8);
@@ -113,13 +111,25 @@ public class ClientHandler extends AnnotationHandler {
         headers.set("Content-Type", "text/plain; charset=utf-8");
         headers.set("Cache-Control", "no-store");
         // 元信息走响应头，前端直接读，不用解析正文
-        headers.set("X-Log-File", "logs/client-info.log");
-        headers.set("X-Log-Lines", String.valueOf(lines.size()));
-        headers.set("X-Log-Total-Lines", String.valueOf(all.size()));
+        headers.set("X-Log-File", store.getLogFileLabel());
+        headers.set("X-Log-Lines", String.valueOf(tail.getLoaded()));
+        headers.set("X-Log-Total-Lines", String.valueOf(number(summary.get("totalLines"))));
         headers.set("X-Log-Size", String.valueOf(body.length));
-        headers.set("X-Log-Modified", String.valueOf(Files.getLastModifiedTime(path).toMillis()));
+        headers.set("X-Log-Modified", String.valueOf(tail.getModified()));
         ctx.exchange().sendResponseHeaders(200, body.length);
         ctx.exchange().getResponseBody().write(body);
+    }
+
+    /**
+     * 访问日志汇总：KPI、按天访问/UV、24 小时分布、浏览器/系统/设备/地区/IP Top。
+     * <p>
+     * 统计在服务端完成，避免日志增长后把全量原文交给浏览器解析。
+     */
+    @Endpoint(value = "/summary", auth = AuthPolicy.PRIVATE)
+    public void summary(RequestContext ctx) {
+        ctx.exchange().getResponseHeaders().set("Cache-Control", "no-store");
+        ctx.message().setCode(0);
+        ctx.message().setData(store.summary());
     }
 
     /**
@@ -138,9 +148,23 @@ public class ClientHandler extends AnnotationHandler {
         String clientIP = getClientIP(ctx.exchange());
         String userAgent = ctx.exchange().getRequestHeaders().getFirst("User-Agent");
         // 每条记录独立成行，方便直接 grep / 逐行 JSON 解析
-        logger.highLog(toJsonLine(clientIP, userAgent, ctx.body()));
+        store.append(toJsonLine(clientIP, userAgent, ctx.body()));
         log.info("client-info: {} - {}", clientIP, userAgent);
         ctx.exchange().sendResponseHeaders(200, -1);
+    }
+
+    private static long number(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value == null) {
+            return 0;
+        }
+        try {
+            return Long.parseLong(value.toString());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     private String toJsonLine(String clientIP, String userAgent, String body) {

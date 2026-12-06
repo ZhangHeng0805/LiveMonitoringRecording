@@ -61,7 +61,7 @@
 | `setting.openSubtitle`     |  —   | 该房间是否记录弹幕（目前仅抖音），不填沿用全局                  |
 | `setting.convertFlvToMp4`  |  —   | 该房间录制是否转 MP4，不填沿用全局                      |
 | `setting.cookie`           |  —   | 该房间单独使用的 Cookie，会按 `platform` 自动写入对应平台   |
-| `setting.xiZhiUrl`         |  —   | 该房间单独的息知推送地址                             |
+| `setting.xiZhiUrl`         |  —   | 该房间单独的息知推送地址，默认只推直播通知；故障类是否也推由全局 `notice.xiZhi.types` 决定 |
 | `savePath`                 |  —   | 录制目录，程序停止时按昵称重命名并回写，一般无需手改               |
 
 > `setting` 内的四个开关/数值字段不写就沿用 `xxxr.setting` 的全局值；只有显式写 `0` / `false` 才会覆盖（例如 `"delayIntervalSec": 0` 会造成极高频轮询，切勿这样填）。
@@ -92,7 +92,17 @@
 | `record.FlvToMp4`                        | true             | 录制结束是否转 MP4                    |
 | `record.ffmpegPath`                      | `bin/ffmpeg.exe` | FFmpeg 路径                      |
 | `monitor.delayIntervalSec`               | 20               | 轮询间隔（秒），须 ≥10                  |
-| `notice.xiZhi.url`                       | 空                | 息知推送地址，多个用逗号分隔                 |
+| `notice.xiZhi.url`                       | 空                | 息知推送地址，多个用逗号分隔；默认只收直播通知，类型可用 `notice.xiZhi.types` 调整 |
+| `notice.weChat.target`                   | 空                | PC 微信发送对象，建议填唯一备注名或微信号；默认只收直播通知，类型可用 `notice.weChat.types` 调整 |
+| `notice.<channel>.types`                 | 见说明             | 每个渠道接收的通知类型：`system` 系统通知、`monitor` 监听通知、`live` 直播通知，逗号分隔。默认息知/微信=`live`，其他渠道=`system,monitor,live` |
+| `notice.weChat.searchSkip`               | 1                | 微信搜索时跳过「搜一搜」等条目的次数（0-5），落错联系人时微调 |
+| `notice.enabled` / `notice.minLevel`     | true / INFO      | 告警总开关与最低级别（INFO/WARN/ERROR）             |
+| `notice.cooldownSec` / `notice.dailyLimit` | 600 / 200      | 同类告警冷却秒数 / 每天最多推送条数（0=不限）           |
+| `notice.dingtalk.webhook` / `notice.feishu.webhook` / `notice.wecom.webhook` | 空 | 钉钉、飞书、企业微信群机器人地址，配置即启用 |
+| `notice.bark.url` / `notice.webhook.url` | 空                | Bark 地址 / 通用 Webhook（POST JSON）             |
+| `notice.mail.host` / `notice.mail.to`    | 空                | 告警邮件 SMTP 与收件人，QQ 邮箱密码填授权码            |
+| `storage.enabled` / `storage.path`       | true / `data/live-storage.db` | 是否记录场次历史及 SQLite 路径             |
+| `record.health.enabled` / `record.health.intervalSec` | true / 60 | 录制健康检查开关与检查周期（秒）                |
 | `Cookie.Bilibili` / `Cookie.DouYin` / `Cookie.KuaiShou` | 空                | 平台 Cookie，支持 `file:xxx.txt` 引用 |
 
 完整配置项、进阶项与房间级覆盖规则见 [README 配置说明](README.md#配置说明)。
@@ -108,13 +118,13 @@
 - 示例
 
   ```bash
-  java -cp live-monitor-record-3.6.jar cn.zhangheng.lmr.FileModeMain ./room
+  java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.FileModeMain ./room
   ```
 
 - Windows 后台启动（无命令窗口）
 
   ```bash
-  start "middle" javaw -cp live-monitor-record-3.6.jar cn.zhangheng.lmr.FileModeMain ./room
+  start "middle" javaw -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.FileModeMain ./room
   ```
 
   ![Windows启动脚本命令](image/Snipaste_2026-01-05_17-46-59.png)
@@ -122,7 +132,7 @@
 - Windows 启动脚本（个人使用的完整命令）
 
   ```bash
-  start "live-monitor-record" javaw -Xms256m -Xmx512m -Dsun.java2d.d3d=false -Dsun.java2d.noddraw=true -Dsun.awt.disablegrab=true -Dsun.awt.noerasebackground=true -Dsun.awt.enableExtraMouseInfo=false -Djava.awt.suppressSwingDropSupport=true -Dfile.encoding=utf-8 -Dcom.sun.management.jmxremote -cp live-monitor-record-3.6.jar cn.zhangheng.lmr.FileModeMain ./room
+  start "live-monitor-record" javaw -Xms256m -Xmx512m -Dsun.java2d.d3d=false -Dsun.java2d.noddraw=true -Dsun.awt.disablegrab=true -Dsun.awt.noerasebackground=true -Dsun.awt.enableExtraMouseInfo=false -Djava.awt.suppressSwingDropSupport=true -Dfile.encoding=utf-8 -Dcom.sun.management.jmxremote -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.FileModeMain ./room
   ```
 
 > `-Dcom.sun.management.jmxremote` 会开启 JMX，可用 JConsole 查看各房间的监听与录制状态。
@@ -178,7 +188,7 @@
 - 设备标识 ID 获取：
 
   ```bash
-  java -cp live-monitor-record-3.6.jar cn.zhangheng.record.activation.ActivationUtil
+  java -cp live-monitor-record-3.7.1.jar cn.zhangheng.record.activation.ActivationUtil
   pause
   ```
 
@@ -193,6 +203,16 @@
   - 想彻底关闭公开签发（普通接口也必须先换秘钥令牌），在 `xxxr.setting` 里设 `server.auth.publicTokenEnabled=false`
   - 跨站场景靠 `Authorization: Bearer` 令牌鉴权，不依赖 Cookie，因此浏览器拦截第三方 Cookie 也不影响使用
   - 录制文件下载链接会自动带上秘钥令牌的 `token` 参数，可直接右键另存
+
+## 历史数据与告警
+
+- **打开历史页**：监控面板「其他链接 → 直播历史数据」。上方是场次总数、总时长、录制总量和按天分布，中间是场次明细，底部是告警记录。
+- **场次详情**：点任意一行，右侧抽屉显示开播 / 下播、峰值在线、累计观看、录制文件、在线人数曲线和观众留存曲线。
+- **进行中场次**：列表与详情的时长按开播时间实时走秒；录制列优先显示录制器实时状态（清晰度、已录时长、已写大小），录制文件以切片落库为准。
+- **留存口径**：留存率 = 该采样点在线人数 ÷ 本场采样峰值在线，采样峰值记为 100%；摘要给出平均留存、30 分钟留存和收尾留存。不足 30 分钟的场次不显示 30 分钟值。
+- **告警记录**：每条包含级别、分类、来源、推送渠道；列表支持按分类、级别筛选和按标题 / 内容 / 来源检索，正文按 Markdown 渲染（加粗、链接、列表等）。通知分为 **系统通知 / 监听通知 / 直播通知** 三类，渠道发送失败时会在渠道文本里写明原因，没配外部渠道也会以「本地日志」记录。下播告警只在本场成功发出过开播通知后触发，程序启动时房间本来未开播不会误报。
+- **配置告警**：在 `xxxr.setting` 里配 `notice.*`。每个渠道可用 `notice.<channel>.types` 选择接收 `system` / `monitor` / `live` 中的一种或多种；默认息知、微信客户端只收直播通知，其他渠道三类全收。配好后可调一次 `POST /alert/test`（需要操作秘钥换取的令牌）验证各渠道是否都能收到，测试会忽略类型过滤、发给所有已配置渠道。
+- **录制健康检查**：默认每 60 秒检查一次，覆盖启动超时、体积停滞、反复异常和磁盘不足；停滞时默认自动重启录制，每场最多 3 次、间隔 5 分钟。阈值都在 `record.health.*` 里调整。
 
 ## 其他说明
 

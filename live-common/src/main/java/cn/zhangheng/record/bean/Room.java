@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -86,6 +87,25 @@ public abstract class Room {
     @JmxAttribute(desc = "直播平台")
     //平台
     protected Platform platform;
+
+    /** 统计快照键：当前在线人数 */
+    public static final String STAT_ONLINE = "online";
+    /** 统计快照键：本场最高在线人数 */
+    public static final String STAT_PEAK = "peak";
+    /** 统计快照键：累计观看人数 */
+    public static final String STAT_TOTAL = "total";
+    /** 统计快照键：点赞数 */
+    public static final String STAT_LIKE = "like";
+
+    /**
+     * 平台统计快照：键见 {@link #STAT_ONLINE} 等常量，值为解析后的数字，缺键表示该平台不提供该项。
+     * <p>
+     * 三个平台的字段形态差别很大（抖音是「1.2万」字符串，B站是 int，快手两者都有），
+     * 由各平台自己解析成统一数值，存储层只认键不认平台。
+     */
+    public Map<String, Long> getStatSnapshot() {
+        return Collections.emptyMap();
+    }
 
     public void setSetting(Setting setting) {
         this.setting = setting;
@@ -213,6 +233,16 @@ public abstract class Room {
         Platform(String name, String mainUrl) {
             this.name = name;
             this.mainUrl = mainUrl;
+        }
+
+        /** 平台中文名，供日志与历史数据展示 */
+        public String getName() {
+            return name;
+        }
+
+        /** 平台站点首页，拼直播间地址用 */
+        public String getMainUrl() {
+            return mainUrl;
         }
     }
 
