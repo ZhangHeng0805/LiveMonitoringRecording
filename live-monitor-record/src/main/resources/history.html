@@ -232,6 +232,26 @@
             max-width: 190px
         }
 
+        .filter-search {
+            appearance: none;
+            flex: 1 1 220px;
+            min-width: 160px;
+            max-width: 300px;
+            border: 1px solid var(--line);
+            background: var(--card);
+            border-radius: 9px;
+            padding: 7px 10px;
+            font-size: 13px;
+            color: var(--text);
+            outline: none;
+            transition: .16s
+        }
+
+        .filter-search:focus {
+            border-color: #c7caf5;
+            box-shadow: 0 0 0 3px rgba(99, 102, 241, .10)
+        }
+
         .spacer {
             flex: 1 1 auto
         }
@@ -261,10 +281,25 @@
             font-weight: 400
         }
 
+        .trend {
+            position: relative
+        }
+
         .trend svg {
             display: block;
             width: 100%;
-            height: 110px
+            height: 110px;
+            touch-action: pan-y
+        }
+
+        .trend svg rect.bar {
+            cursor: pointer;
+            transition: opacity .15s
+        }
+
+        .trend svg rect.bar.active {
+            stroke: #4338ca;
+            stroke-width: 1.5
         }
 
         /* ---------- 场次表 ---------- */
@@ -526,6 +561,7 @@
         }
 
         .curve {
+            position: relative;
             border: 1px solid var(--line);
             border-radius: 12px;
             padding: 10px 8px 4px;
@@ -535,7 +571,26 @@
         .curve svg {
             display: block;
             width: 100%;
-            height: 150px
+            height: 150px;
+            touch-action: pan-y
+        }
+
+        .curve svg .chart-guide {
+            stroke: #94a3b8;
+            stroke-width: 1;
+            stroke-dasharray: 3 3;
+            pointer-events: none
+        }
+
+        .curve svg .chart-dot {
+            fill: #6366f1;
+            stroke: #fff;
+            stroke-width: 1.5;
+            pointer-events: none
+        }
+
+        .curve svg .chart-dot.retention {
+            fill: #10b981
         }
 
         .ret-stats {
@@ -802,6 +857,54 @@
             color: #b52d28
         }
 
+        /* ---------- 图表点按提示 ---------- */
+        .chart-tip {
+            position: fixed;
+            z-index: 80;
+            box-sizing: border-box;
+            min-width: 104px;
+            max-width: min(240px, calc(100vw - 16px));
+            padding: 7px 10px;
+            border-radius: 9px;
+            background: rgba(17, 24, 39, .94);
+            color: #fff;
+            font-size: 12px;
+            line-height: 1.5;
+            box-shadow: 0 10px 28px rgba(15, 23, 42, .24);
+            pointer-events: none;
+            opacity: 0;
+            visibility: hidden;
+            transform: translate(-50%, -100%);
+            transition: opacity .12s ease;
+        }
+
+        .chart-tip.show {
+            opacity: 1;
+            visibility: visible
+        }
+
+        .chart-tip.below {
+            transform: translate(-50%, 0)
+        }
+
+        .chart-tip .ct-title {
+            color: #cbd5e1;
+            font-size: 11px;
+            margin-bottom: 2px;
+            white-space: nowrap
+        }
+
+        .chart-tip .ct-value {
+            font-weight: 600;
+            white-space: nowrap
+        }
+
+        .chart-tip .ct-sub {
+            color: #cbd5e1;
+            font-size: 11px;
+            margin-top: 1px
+        }
+
         /* ---------- 移动端 ---------- */
         @media (max-width: 720px) {
             .page {
@@ -818,6 +921,11 @@
 
             .filters {
                 padding: 10px
+            }
+
+            .filter-search {
+                flex-basis: 100%;
+                max-width: none
             }
 
             thead {
@@ -916,6 +1024,8 @@
         <select id="roomFilter" title="按直播间筛选">
             <option value="">全部直播间</option>
         </select>
+        <input class="filter-search" id="sessionSearch" type="search" maxlength="100" autocomplete="off"
+               placeholder="搜索直播间 / 房间号 / 标题">
         <div class="spacer"></div>
         <button class="btn" id="exportBtn">导出 CSV</button>
         <button class="btn primary" id="refreshBtn">刷新</button>
@@ -974,8 +1084,15 @@
             <div class="skeleton" style="height:44px;margin-bottom:8px"></div>
             <div class="skeleton" style="height:44px"></div>
         </div>
+        <div class="pager" id="alertPager" style="display:none">
+            <button class="btn" id="alertPrevPage">上一页</button>
+            <span id="alertPageInfo"></span>
+            <button class="btn" id="alertNextPage">下一页</button>
+        </div>
     </div>
 </div>
+
+<div class="chart-tip" id="chartTip" hidden></div>
 
 <div class="drawer-mask" id="drawerMask"></div>
 <aside class="drawer" id="drawer">
@@ -990,7 +1107,8 @@
 </aside>
 
 <script src="js/mainURL.js"></script>
+<script src="js/client-info.js"></script>
 <script src="js/util.js?v=3.7.26"></script>
-<script src="js/history.js?v=1.5.0"></script>
+<script src="js/history.js?v=1.6.1"></script>
 </body>
 </html>

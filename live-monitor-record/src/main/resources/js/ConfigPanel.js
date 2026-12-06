@@ -2,6 +2,7 @@
  * 监听面板 · 系统配置（xxxr.setting）
  * 读取 / 编辑 / 保存工作目录下的配置文件：
  * - 读取、保存都走私密接口（需操作秘钥验证）
+ * - 优先走 ConfigCrypto 加密接口，配置里的邮箱授权码、机器人 token、Cookie 不以明文过网
  * - 保存前由后端校验 Properties 格式并备份 .bak，保存后立即重载配置
  * - 编辑器使用本地 CodeMirror：properties 语法高亮、行号、长行自动换行；续行没有行号
  */
@@ -12,6 +13,7 @@
     var saving = false;
     var codeMirror = null;
     var fitTimer = null;
+    var allowPlainFallback = false;
 
     var EDITOR_STYLE = `
 <style>
@@ -157,16 +159,53 @@
         initEditor(textarea);
     }
 
+    function canEncrypt() {
+        return !!(window.ConfigCrypto && window.ConfigCrypto.supported());
+    }
+
+    async function ensureTransport() {
+        if (canEncrypt()) return true;
+        if (allowPlainFallback) return true;
+        var ok = await confirmDialog(
+            "当前页面不是 HTTPS 或 localhost，浏览器不提供配置加密能力。\n\n" +
+            "继续保存/读取将以明文传输配置内容，其中的邮箱授权码、机器人 token、Cookie 可能被同网络的人看到。\n" +
+            "建议改用 http://localhost:端口 或 HTTPS 地址访问。\n\n是否仍要以明文继续？",
+            {title: "配置加密不可用", tone: "warn"}
+        );
+        if (ok) allowPlainFallback = true;
+        return ok;
+    }
+
+    function renderLoadError(text) {
+        var body = modalBody();
+        if (body) {
+            body.innerHTML = '<div class="py-8 text-center text-gray-400">' + escapeHtml(text || "读取配置失败") + '</div>';
+        }
+    }
+
     async function loadConfig(showError) {
+        if (!await ensureTransport()) {
+            renderLoadError("未启用加密传输，已取消读取配置");
+            return;
+        }
         try {
-            var msg = await getRequest("config/raw", {actionKey: currentKey}, 10000, "private");
+            var msg;
+            if (canEncrypt()) {
+                msg = await ConfigCrypto.read(currentKey, 15000);
+            } else {
+                msg = await getRequest("config/raw", {actionKey: currentKey}, 10000, "private");
+            }
             if (!msg || !msg.success) {
-                if (showError) notifyDialog((msg && msg.message) || "读取配置文件失败", {title: "系统配置", tone: "danger"});
+                var errText = (msg && msg.message) || "读取配置文件失败";
+                renderLoadError(errText);
+                if (showError) notifyDialog(errText, {title: "系统配置", tone: "danger"});
                 return;
             }
             renderEditor((msg.data && msg.data.content) || "", msg.data && msg.data.path, msg.data && msg.data.lastModified, msg.data && msg.data.charset);
         } catch (e) {
-            if (showError) notifyDialog("读取配置文件失败 - " + (e && e.message ? e.message : e), {title: "系统配置", tone: "danger"});
+            var catchText = "读取配置文件失败 - " + (e && e.message ? e.message : e);
+            renderLoadError(catchText);
+            if (showError) notifyDialog(catchText, {title: "系统配置", tone: "danger"});
         }
     }
 
@@ -178,10 +217,16 @@
             notifyDialog("配置内容不能为空", {title: "无法保存", tone: "warn"});
             return;
         }
+        if (!await ensureTransport()) return;
         saving = true;
         try {
-            var msg = await postRequest("config/save?actionKey=" + encodeURIComponent(currentKey),
-                {content: content}, 15000, "private");
+            var msg;
+            if (canEncrypt()) {
+                msg = await ConfigCrypto.save(currentKey, content, 20000);
+            } else {
+                msg = await postRequest("config/save?actionKey=" + encodeURIComponent(currentKey),
+                    {content: content}, 15000, "private");
+            }
             if (msg && msg.success) {
                 notifyDialog(msg.message || "保存成功", {title: "保存成功", tone: "success"});
                 await loadConfig(false);
@@ -212,6 +257,7 @@
         // 与回收站一致：已验证过直接打开；没验证过只弹一次秘钥，取消静默退出，不做二次确认
         requireVerified(function (key) {
             currentKey = key || "";
+            allowPlainFallback = false;
             setModalContent(
                 "系统配置（xxxr.setting）",
                 '<div class="py-8 text-center text-gray-400">正在读取配置文件…</div>',

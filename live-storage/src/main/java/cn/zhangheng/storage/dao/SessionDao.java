@@ -158,7 +158,8 @@ public class SessionDao {
         });
     }
 
-    public List<LiveSession> list(String roomId, String platform, long from, long to, int limit, int offset)
+    public List<LiveSession> list(String roomId, String platform, String keyword,
+                                  long from, long to, int limit, int offset)
             throws SQLException {
         return db.execute(conn -> {
             StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM live_session WHERE 1=1");
@@ -171,6 +172,7 @@ public class SessionDao {
                 sql.append(" AND platform = ?");
                 args.add(platform);
             }
+            appendKeyword(sql, args, keyword);
             if (from > 0) {
                 sql.append(" AND started_at >= ?");
                 args.add(from);
@@ -202,7 +204,7 @@ public class SessionDao {
         });
     }
 
-    public int count(String roomId, String platform, long from, long to) throws SQLException {
+    public int count(String roomId, String platform, String keyword, long from, long to) throws SQLException {
         return db.execute(conn -> {
             StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM live_session WHERE 1=1");
             List<Object> args = new ArrayList<>();
@@ -214,6 +216,7 @@ public class SessionDao {
                 sql.append(" AND platform = ?");
                 args.add(platform);
             }
+            appendKeyword(sql, args, keyword);
             if (from > 0) {
                 sql.append(" AND started_at >= ?");
                 args.add(from);
@@ -239,20 +242,61 @@ public class SessionDao {
     }
 
     /**
-     * 汇总：场次数、总时长、录制总量、峰值、按平台分布
+     * 关键词只匹配直播间名称、房间号和标题；% / _ 按普通字符处理，避免用户输入被当通配符
      */
-    public Map<String, Object> overview(long from, long to) throws SQLException {
+    private static void appendKeyword(StringBuilder sql, List<Object> args, String keyword) {
+        if (keyword == null) {
+            return;
+        }
+        String k = keyword.trim();
+        if (k.isEmpty()) {
+            return;
+        }
+        String like = "%" + k.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        sql.append(" AND (room_name LIKE ? ESCAPE '\\' OR room_id LIKE ? ESCAPE '\\'"
+                + " OR title LIKE ? ESCAPE '\\')");
+        args.add(like);
+        args.add(like);
+        args.add(like);
+    }
+
+    /**
+     * 汇总：场次数、总时长、录制总量、峰值、按平台分布、按天趋势。
+     * 房间、平台、关键词与列表使用同一套条件，筛选后统计和图表不会和明细对不上。
+     */
+    public Map<String, Object> overview(String roomId, String platform, String keyword, long from, long to)
+            throws SQLException {
         Map<String, Object> result = new LinkedHashMap<>();
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        if (roomId != null && !roomId.isEmpty()) {
+            where.append(" AND room_id = ?");
+            args.add(roomId);
+        }
+        if (platform != null && !platform.isEmpty()) {
+            where.append(" AND platform = ?");
+            args.add(platform);
+        }
+        appendKeyword(where, args, keyword);
+        if (from > 0) {
+            where.append(" AND started_at >= ?");
+            args.add(from);
+        }
+        if (to > 0) {
+            where.append(" AND started_at <= ?");
+            args.add(to);
+        }
+        final String whereSql = where.toString();
+        final List<Object> whereArgs = args;
         db.execute(conn -> {
-            String where = buildRangeWhere(from, to);
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT COUNT(*) AS cnt,"
                             + " SUM(COALESCE(duration_sec, (strftime('%s','now')*1000 - started_at) / 1000)) AS dur,"
                             + " SUM(COALESCE(record_bytes, 0)) AS bytes,"
                             + " MAX(peak_online) AS peak,"
                             + " SUM(COALESCE(record_count, 0)) AS files"
-                            + " FROM live_session" + where)) {
-                bindRange(ps, from, to);
+                            + " FROM live_session" + whereSql)) {
+                bindArgs(ps, whereArgs);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         result.put("sessionCount", rs.getInt("cnt"));
@@ -266,9 +310,9 @@ public class SessionDao {
             // 按平台拆分，前端可以画占比
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT COALESCE(platform,'未知') AS p, COUNT(*) AS cnt,"
-                            + " SUM(COALESCE(duration_sec,0)) AS dur FROM live_session" + where
+                            + " SUM(COALESCE(duration_sec,0)) AS dur FROM live_session" + whereSql
                             + " GROUP BY p ORDER BY cnt DESC")) {
-                bindRange(ps, from, to);
+                bindArgs(ps, whereArgs);
                 try (ResultSet rs = ps.executeQuery()) {
                     List<Map<String, Object>> platforms = new ArrayList<>();
                     while (rs.next()) {
@@ -284,9 +328,9 @@ public class SessionDao {
             // 按天趋势
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT strftime('%Y-%m-%d', started_at/1000, 'unixepoch', 'localtime') AS d,"
-                            + " COUNT(*) AS cnt, SUM(COALESCE(duration_sec,0)) AS dur FROM live_session" + where
+                            + " COUNT(*) AS cnt, SUM(COALESCE(duration_sec,0)) AS dur FROM live_session" + whereSql
                             + " GROUP BY d ORDER BY d")) {
-                bindRange(ps, from, to);
+                bindArgs(ps, whereArgs);
                 try (ResultSet rs = ps.executeQuery()) {
                     List<Map<String, Object>> days = new ArrayList<>();
                     while (rs.next()) {
@@ -343,24 +387,16 @@ public class SessionDao {
         });
     }
 
-    private static String buildRangeWhere(long from, long to) {
-        StringBuilder sb = new StringBuilder(" WHERE 1=1");
-        if (from > 0) {
-            sb.append(" AND started_at >= ?");
-        }
-        if (to > 0) {
-            sb.append(" AND started_at <= ?");
-        }
-        return sb.toString();
-    }
-
-    private static void bindRange(PreparedStatement ps, long from, long to) throws SQLException {
-        int idx = 1;
-        if (from > 0) {
-            ps.setLong(idx++, from);
-        }
-        if (to > 0) {
-            ps.setLong(idx, to);
+    private static void bindArgs(PreparedStatement ps, List<Object> args) throws SQLException {
+        for (int i = 0; i < args.size(); i++) {
+            Object v = args.get(i);
+            if (v instanceof Long) {
+                ps.setLong(i + 1, (Long) v);
+            } else if (v instanceof Integer) {
+                ps.setInt(i + 1, (Integer) v);
+            } else {
+                ps.setString(i + 1, String.valueOf(v));
+            }
         }
     }
 

@@ -1,58 +1,58 @@
-#\u76D1\u63A7\u5E73\u53F0\u670D\u52A1\u7AEF\u53E3 \u5360\u7528\u81EA\u52A8\u7D2F\u52A0
+#监控平台服务端口 占用自动累加
 server.monitor.port=8005
 server.runMode=FILE
-#\u666E\u901A\u63A5\u53E3\u4EE4\u724C\uFF1A\u516C\u5F00\u7B7E\u53D1\uFF0C\u65E0\u9700\u79D8\u94A5\uFF1B\u5173\u95ED\u540E\u666E\u901A\u63A5\u53E3\u4E5F\u5FC5\u987B\u5148\u6362\u79D8\u94A5\u4EE4\u724C
+#普通接口令牌：公开签发，无需秘钥；关闭后普通接口也必须先换秘钥令牌
 server.auth.publicTokenEnabled=true
-#\u666E\u901A\u4EE4\u724C\u6709\u6548\u671F\uFF08\u79D2\uFF09\uFF0C\u9ED8\u8BA4 30 \u5206\u949F
+#普通令牌有效期（秒），默认 30 分钟
 server.auth.publicTokenExpireSec=1800
-#\u666E\u901A\u4EE4\u724C\u7B7E\u53D1\u6BCFIP\u6BCF\u5206\u949F\u6B21\u6570\uFF080\u4E3A\u4E0D\u9650\uFF09
+#普通令牌签发每IP每分钟次数（0为不限）
 server.api.publicTokenPerMinute=30
-#\u4F5C\u54C1\u89E3\u6790\u6BCFIP\u6BCF\u5206\u949F\u6B21\u6570\uFF080\u4E3A\u4E0D\u9650\uFF09
+#作品解析每IP每分钟次数（0为不限）
 server.api.parsePerMinute=5
-#\u5FAE\u4FE1\u5BA2\u6237\u7AEF\u901A\u7528\u5BF9\u8C61
-#notice.weChat.target=\u6587\u4EF6\u4F20\u8F93\u52A9\u624B
-#\u606F\u77E5\u901A\u77E5\u5730\u5740
+#微信客户端通用对象
+#notice.weChat.target=文件传输助手
+#息知通知地址
 #notice.xiZhi.url=
 #notice.xiZhi.url=https://xizhi.qqoq.net/***.send
 #notice.xiZhi.url=https://xizhi.qqoq.net/***.channel
 
-# ============ \u544A\u8B66\u63A8\u9001\uFF08\u591A\u6E20\u9053\uFF09 ============
-#\u544A\u8B66\u603B\u5F00\u5173\uFF1A\u5173\u95ED\u540E\u53EA\u5199\u672C\u5730\u65E5\u5FD7\u4E0E\u6258\u76D8\uFF0C\u4E0D\u518D\u5411\u4EFB\u4F55\u5916\u90E8\u6E20\u9053\u63A8\u9001
+# ============ 告警推送（多渠道） ============
+#告警总开关：关闭后只写本地日志与托盘，不再向任何外部渠道推送
 notice.enabled=true
-#\u6700\u4F4E\u63A8\u9001\u7EA7\u522B INFO / WARN / ERROR\uFF08\u5F00\u64AD\u4E0B\u64AD\u5C5E\u4E8E INFO\uFF0C\u53EA\u60F3\u6536\u6545\u969C\u5C31\u6539\u6210 WARN\uFF09
+#最低推送级别 INFO / WARN / ERROR（开播下播属于 INFO，只想收故障就改成 WARN）
 notice.minLevel=INFO
-#\u540C\u4E00\u6761\u544A\u8B66\uFF08\u540C\u623F\u95F4\u540C\u7C7B\u578B\uFF09\u51B7\u5374\u79D2\u6570\uFF0C\u907F\u514D\u5F55\u5236\u53CD\u590D\u5F02\u5E38\u5237\u5C4F
+#同一条告警（同房间同类型）冷却秒数，避免录制反复异常刷屏
 notice.cooldownSec=600
-#\u6BCF\u5929\u6700\u591A\u63A8\u9001\u6761\u6570\uFF080=\u4E0D\u9650\uFF09
+#每天最多推送条数（0=不限）
 notice.dailyLimit=200
-#\u53EA\u5728\u8FD9\u4E9B\u6E20\u9053\u63A8\u9001\uFF0C\u9017\u53F7\u5206\u9694\uFF1Axizhi,wecom,dingtalk,feishu,webhook,bark,mail,wechat
-#\u7559\u7A7A=\u914D\u4E86\u54EA\u4E2A\u5730\u5740\u5C31\u63A8\u54EA\u4E2A
+#只在这些渠道推送，逗号分隔：xizhi,wecom,dingtalk,feishu,webhook,bark,mail,wechat
+#留空=配了哪个地址就推哪个
 #notice.channels=
-#\u9489\u9489\u7FA4\u673A\u5668\u4EBA\uFF08\u5B89\u5168\u8BBE\u7F6E\u9009\u300C\u52A0\u7B7E\u300D\u65F6\u518D\u586B secret\uFF09
+#钉钉群机器人（安全设置选「加签」时再填 secret）
 #notice.dingtalk.webhook=https://oapi.dingtalk.com/robot/send?access_token=***
 #notice.dingtalk.secret=SEC***
-#\u4F01\u4E1A\u5FAE\u4FE1\u7FA4\u673A\u5668\u4EBA
+#企业微信群机器人
 #notice.wecom.webhook=https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=***
-#\u98DE\u4E66\u7FA4\u673A\u5668\u4EBA
+#飞书群机器人
 #notice.feishu.webhook=https://open.feishu.cn/open-apis/bot/v2/hook/***
-#Bark \u63A8\u9001\uFF08iOS\uFF09\uFF0C\u5730\u5740\u91CC\u5E26\u81EA\u5DF1\u7684 Key
+#Bark 推送（iOS），地址里带自己的 Key
 #notice.bark.url=https://api.day.app/***
-#\u901A\u7528 Webhook\uFF1APOST JSON {title, content, level, category, source, ts}
+#通用 Webhook：POST JSON {title, content, level, category, source, ts}
 #notice.webhook.url=
-#\u975E\u7A7A\u65F6\u5E26 Authorization: Bearer <token>
+#非空时带 Authorization: Bearer <token>
 #notice.webhook.token=
-#\u544A\u8B66\u90AE\u4EF6\uFF08SMTP\uFF09
+#告警邮件（SMTP）
 #notice.mail.host=smtp.qq.com
 #notice.mail.port=465
 #notice.mail.ssl=true
 #notice.mail.username=xxx@qq.com
-#notice.mail.password=\u6388\u6743\u7801
+#notice.mail.password=授权码
 #notice.mail.from=xxx@qq.com
 #notice.mail.to=a@qq.com,b@qq.com
-# ===== \u901A\u77E5\u7C7B\u578B\u8DEF\u7531 =====
-# system=\u7CFB\u7EDF\u901A\u77E5, monitor=\u76D1\u542C\u901A\u77E5, live=\u76F4\u64AD\u901A\u77E5
-# \u6BCF\u4E2A\u901A\u9053\u63A5\u53D7\u9017\u53F7\u5206\u9694\u7684\u5217\u8868\uFF1B\u7A7A\u767D\u4F7F\u7528\u9ED8\u8BA4\u503C
-# \u9ED8\u8BA4: xizhi/wechat=live; others=system,monitor,live
+# ===== 通知类型路由 =====
+# system=系统通知, monitor=监听通知, live=直播通知
+# 每个通道接受逗号分隔的列表；空白使用默认值
+# 默认: xizhi/wechat=live; others=system,monitor,live
 notice.xiZhi.types=live
 #notice.weChat.types=live
 #notice.wecom.types=system,monitor,live
@@ -62,68 +62,68 @@ notice.xiZhi.types=live
 #notice.bark.types=system,monitor,live
 #notice.mail.types=system,monitor,live
 
-# ============ \u5F55\u5236\u5065\u5EB7\u68C0\u67E5 ============
-#\u603B\u5F00\u5173
+# ============ 录制健康检查 ============
+#总开关
 record.health.enabled=true
-#\u68C0\u67E5\u5468\u671F\uFF08\u79D2\uFF09
+#检查周期（秒）
 record.health.intervalSec=60
-#\u5F00\u64AD\u540E\u5F55\u5236\u5668\u8D85\u8FC7\u8BE5\u65F6\u957F\u4ECD\u672A\u5C31\u7EEA\u5373\u544A\u8B66
+#开播后录制器超过该时长仍未就绪即告警
 record.health.startupTimeoutSec=180
-#\u5F55\u5236\u6587\u4EF6\u4F53\u79EF\u5728\u8BE5\u7A97\u53E3\u5185\u4E0D\u589E\u957F\u5373\u5224\u5B9A\u505C\u6EDE
+#录制文件体积在该窗口内不增长即判定停滞
 record.health.stallWindowSec=180
-#\u589E\u957F\u5C0F\u4E8E\u8BE5\u5B57\u8282\u6570\u89C6\u4E3A\u6CA1\u5728\u5199\u76D8
+#增长小于该字节数视为没在写盘
 record.health.stallMinBytes=65536
-#\u505C\u6EDE\u65F6\u81EA\u52A8\u91CD\u542F\u5F55\u5236\uFF08\u6BCF\u4E2A\u573A\u6B21\u6700\u591A 3 \u6B21\u3001\u95F4\u9694 5 \u5206\u949F\uFF09
+#停滞时自动重启录制（每个场次最多 3 次、间隔 5 分钟）
 record.health.autoRestart=true
-#\u5F55\u5236\u76D8\u5269\u4F59\u7A7A\u95F4\u4F4E\u4E8E\u8BE5\u503C\uFF08GB\uFF09\u544A\u8B66\uFF0C\u4F4E\u4E8E 1GB \u5347\u7EA7\u4E3A\u4E25\u91CD
+#录制盘剩余空间低于该值（GB）告警，低于 1GB 升级为严重
 record.health.diskFreeGb=5
-#\u7EDF\u8BA1\u7A97\u53E3\u5185\u5F55\u5236\u5F02\u5E38\u6B21\u6570\u8FBE\u5230\u9608\u503C\u5219\u5224\u5B9A\u300C\u53CD\u590D\u5F02\u5E38\u300D
+#统计窗口内录制异常次数达到阈值则判定「反复异常」
 record.health.errorLimit=3
 record.health.errorWindowSec=600
 
-#\u662F\u5426\u8F6C\u6362\u5F55\u5236\u7684\u89C6\u9891
+#是否转换录制的视频
 record.FlvToMp4=true
-#\u5F55\u5236\u7C7B\u578B\uFF1AJAVA-\u4F7F\u7528java\u7F16\u5199\u7684\u5F55\u5236\uFF0CFFMPEG-\u4F7F\u7528ffmpeg\u5DE5\u5177\u5F55\u5236
+#录制类型：JAVA-使用java编写的录制，FFMPEG-使用ffmpeg工具录制
 record.type=FFMPEG
-#ffmpeg\u7684\u8DEF\u5F84
+#ffmpeg的路径
 record.ffmpegPath=bin/ffmpeg.exe
-#\u6FC0\u6D3B\u51ED\u8BC1\u6587\u4EF6\u8DEF\u5F84\uFF0C\u9ED8\u8BA4xxxr-activation.lic
+#激活凭证文件路径，默认xxxr-activation.lic
 activation.filePath=xxxr-activation.lic
-#\u9996\u6B21\u4F7F\u7528\u8BD5\u7528\u5929\u6570\uFF08\u6CA1\u6709\u6FC0\u6D3B\u6587\u4EF6\u65F6\u751F\u6548\uFF0C0\u6216\u8D1F\u6570\u8868\u793A\u4E0D\u5F00\u653E\u8BD5\u7528\uFF09
+#首次使用试用天数（没有激活文件时生效，0或负数表示不开放试用）
 activation.trialDays=7
-#\u662F\u5426\u5FAA\u73AF\u76D1\u542C\u76F4\u64AD\uFF08\u76F4\u64AD\u7ED3\u675F\u540E\uFF0C\u91CD\u65B0\u76D1\u542C\uFF09
+#是否循环监听直播（直播结束后，重新监听）
 record.isLoop=true
-#\u662F\u5426\u5F00\u542F\u5F39\u5E55\u8BB0\u5F55
+#是否开启弹幕记录
 record.openSubtitle=true
-#\u76D1\u542C\u95F4\u9694\u65F6\u957F\uFF08\u79D2\uFF09
+#监听间隔时长（秒）
 monitor.delayIntervalSec=30
-#\u662F\u5426\u628A\u6BCF\u573A\u76F4\u64AD\u7684\u5F00\u64AD\u65F6\u95F4\u3001\u5728\u7EBF\u4EBA\u6570\u66F2\u7EBF\u3001\u5F55\u5236\u4EA7\u7269\u5199\u5165\u672C\u5730 SQLite\uFF08\u5386\u53F2\u6570\u636E\u9875\uFF09
+#是否把每场直播的开播时间、在线人数曲线、录制产物写入本地 SQLite（历史数据页）
 storage.enabled=true
-#\u6570\u636E\u5E93\u6587\u4EF6\u8DEF\u5F84\uFF08\u76F8\u5BF9\u7A0B\u5E8F\u76EE\u5F55\uFF09
+#数据库文件路径（相对程序目录）
 storage.path=data/live-storage.db
-#\u6307\u6807\u91C7\u6837\u6700\u77ED\u95F4\u9694\uFF08\u79D2\uFF09
+#指标采样最短间隔（秒）
 storage.sampleIntervalSec=30
-#\u91C7\u6837\u70B9\u4FDD\u7559\u5929\u6570\uFF080=\u6C38\u4E45\u4FDD\u7559\uFF09
+#采样点保留天数（0=永久保留）
 storage.retentionDays=180
-#\u662F\u5426\u9690\u85CF\u76D1\u542C\u6D4F\u89C8\u5668
+#是否隐藏监听浏览器
 #monitor.browser.headless=false
-#\u6D4F\u89C8\u5668\u6BCF\u65E5\u4F4E\u5CF0\u91CD\u542F\uFF1A\u51CC\u6668\u81EA\u52A8\u5173\u95ED\u5E76\u91CD\u5EFA Chromium\uFF0C\u6E05\u7406\u7D2F\u79EF\u7684 BrowserContext/\u4E34\u65F6\u6587\u4EF6
+#浏览器每日低峰重启：凌晨自动关闭并重建 Chromium，清理累积的 BrowserContext/临时文件
 monitor.browser.dailyRestartEnabled=true
 monitor.browser.dailyRestartTime=04:00
-#\u53EF\u9009\uFF1AQuartz \u98CE\u683C Cron \u8868\u8FBE\u5F0F\uFF0C
-# \u914D\u7F6E\u540E\u4F18\u5148\u4E8E dailyRestartTime\uFF1B0 0 4 * * ? \u8868\u793A\u6BCF\u592904:00
+#可选：Quartz 风格 Cron 表达式，
+# 配置后优先于 dailyRestartTime；0 0 4 * * ? 表示每天04:00
 #monitor.browser.dailyRestartCron=0 0 4 * * ?
-#cpolar\u5DE5\u5177\u5B9A\u65F6\u66F4\u65B0Git\u914D\u7F6E\u6587\u4EF6
+#cpolar工具定时更新Git配置文件
 #monitor.cpolar.updateGitCron=0 0 1,12,19 * * ?
 
 
-#\u76F4\u64AD\u5F00\u59CB\u65F6\u89E6\u53D1\u7684\u5FEB\u6377\u952E(\u5C0F\u5199\uFF0C\u591A\u4E2A\u7EC4\u5408\u4E4B\u95F4\u9017\u53F7\u5206\u5272\uFF0C\u4F8B\uFF1Aalt+tab,ctrl+s)
+#直播开始时触发的快捷键(小写，多个组合之间逗号分割，例：alt+tab,ctrl+s)
 living.start.shortcut=
-#\u76F4\u64AD\u7ED3\u675F\u65F6\u89E6\u53D1\u7684\u5FEB\u6377\u952E
+#直播结束时触发的快捷键
 living.end.shortcut=
-#B\u7AD9\u7684Cookie \u4E5F\u53EF\u4EE5\u6307\u5B9A\u6587\u672C\u6587\u4EF6file:Bili.txt
+#B站的Cookie 也可以指定文本文件file:Bili.txt
 Cookie.Bilibili=
-#\u6296\u97F3\u7684Cookie
+#抖音的Cookie
 Cookie.DouYin=
-#\u5FEB\u624B\u7684Cookie
+#快手的Cookie
 Cookie.KuaiShou=

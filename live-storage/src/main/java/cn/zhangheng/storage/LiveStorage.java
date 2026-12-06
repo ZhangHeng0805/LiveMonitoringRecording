@@ -215,13 +215,14 @@ public class LiveStorage {
 
     // ------------------------------------------------------------------ 查询
 
-    public List<LiveSession> listSessions(String roomId, String platform, long from, long to, int limit, int offset)
+    public List<LiveSession> listSessions(String roomId, String platform, String keyword,
+                                          long from, long to, int limit, int offset)
             throws SQLException {
-        return sessionDao.list(roomId, platform, from, to, limit, offset);
+        return sessionDao.list(roomId, platform, keyword, from, to, limit, offset);
     }
 
-    public int countSessions(String roomId, String platform, long from, long to) throws SQLException {
-        return sessionDao.count(roomId, platform, from, to);
+    public int countSessions(String roomId, String platform, String keyword, long from, long to) throws SQLException {
+        return sessionDao.count(roomId, platform, keyword, from, to);
     }
 
     public LiveSession findSession(long id) throws SQLException {
@@ -238,8 +239,9 @@ public class LiveStorage {
         return recordFileDao.listBySession(sessionId);
     }
 
-    public Map<String, Object> overview(long from, long to) throws SQLException {
-        return sessionDao.overview(from, to);
+    public Map<String, Object> overview(String roomId, String platform, String keyword, long from, long to)
+            throws SQLException {
+        return sessionDao.overview(roomId, platform, keyword, from, to);
     }
 
     public List<Map<String, Object>> listRooms(int limit) throws SQLException {

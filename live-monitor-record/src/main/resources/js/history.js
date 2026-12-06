@@ -11,12 +11,19 @@
         days: 7,
         platform: "",
         roomId: "",
+        keyword: "",
         page: 0,
-        size: 20,
+        size: 10,
         total: 0,
+        alertPage: 0,
+        alertSize: 10,
+        alertTotal: 0,
         list: [],
         loading: false
     };
+
+    // 图表点按/悬停时共用的浮层，移动端不依赖 SVG <title> 的 hover
+    let chartTip = null;
 
     const PLATFORM_CLASS = {
         "抖音": "douyin",
@@ -26,6 +33,7 @@
 
     document.addEventListener("DOMContentLoaded", function () {
         getMainUrl();
+        initChartTip();
         // 回首页必须带上 root，否则跨域/反向代理访问时会跳回 localhost:8005
         const backBtn = document.getElementById("backBtn");
         if (backBtn) {
@@ -52,6 +60,7 @@
             });
             state.days = parseInt(btn.getAttribute("data-days"), 10) || 0;
             state.page = 0;
+            state.alertPage = 0;
             refreshAll();
         });
 
@@ -67,6 +76,36 @@
             refreshAll();
         });
 
+        // 场次检索：输入停顿 300ms 自动查，回车立即查；只刷新场次表
+        const sessionSearch = document.getElementById("sessionSearch");
+        let sessionTimer = null;
+        function reloadSessions() {
+            if (sessionTimer) {
+                clearTimeout(sessionTimer);
+                sessionTimer = null;
+            }
+            // 关键词筛选同时刷新顶部汇总和按天趋势，避免图表与明细不一致
+            Promise.all([loadOverview(), loadSessions()]).catch(function (e) {
+                console.error(e);
+            });
+        }
+        if (sessionSearch) {
+            sessionSearch.addEventListener("input", function () {
+                state.keyword = sessionSearch.value.trim();
+                state.page = 0;
+                if (sessionTimer) clearTimeout(sessionTimer);
+                sessionTimer = setTimeout(reloadSessions, 300);
+            });
+            sessionSearch.addEventListener("keydown", function (e) {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    state.keyword = sessionSearch.value.trim();
+                    state.page = 0;
+                    reloadSessions();
+                }
+            });
+        }
+
         document.getElementById("refreshBtn").addEventListener("click", refreshAll);
         document.getElementById("exportBtn").addEventListener("click", exportCsv);
 
@@ -76,24 +115,28 @@
         const alertSearch = document.getElementById("alertSearch");
         const alertReset = document.getElementById("alertReset");
         let alertTimer = null;
-        function reloadAlerts() {
+        function reloadAlerts(resetPage) {
             if (alertTimer) {
                 clearTimeout(alertTimer);
                 alertTimer = null;
             }
+            if (resetPage !== false) {
+                state.alertPage = 0;
+            }
             loadAlerts();
         }
-        if (alertCategory) alertCategory.addEventListener("change", reloadAlerts);
-        if (alertLevel) alertLevel.addEventListener("change", reloadAlerts);
+        if (alertCategory) alertCategory.addEventListener("change", function () { reloadAlerts(true); });
+        if (alertLevel) alertLevel.addEventListener("change", function () { reloadAlerts(true); });
         if (alertSearch) {
             alertSearch.addEventListener("input", function () {
+                state.alertPage = 0;
                 if (alertTimer) clearTimeout(alertTimer);
                 alertTimer = setTimeout(loadAlerts, 300);
             });
             alertSearch.addEventListener("keydown", function (e) {
                 if (e.key === "Enter") {
                     e.preventDefault();
-                    reloadAlerts();
+                    reloadAlerts(true);
                 }
             });
         }
@@ -102,7 +145,7 @@
                 if (alertCategory) alertCategory.value = "";
                 if (alertLevel) alertLevel.value = "";
                 if (alertSearch) alertSearch.value = "";
-                reloadAlerts();
+                reloadAlerts(true);
             });
         }
 
@@ -120,12 +163,39 @@
             }
         });
 
+        document.getElementById("alertPrevPage").addEventListener("click", function () {
+            if (state.alertPage > 0) {
+                state.alertPage--;
+                loadAlerts();
+            }
+        });
+
+        document.getElementById("alertNextPage").addEventListener("click", function () {
+            if ((state.alertPage + 1) * state.alertSize < state.alertTotal) {
+                state.alertPage++;
+                loadAlerts();
+            }
+        });
+
         document.getElementById("listBody").addEventListener("click", function (e) {
             const tr = e.target.closest("tr[data-id]");
             if (tr) {
                 openDetail(tr.getAttribute("data-id"));
             }
         });
+
+        // 概览柱状图：桌面悬停、手机点按都能看当天场次
+        const trendBox = document.getElementById("trend");
+        trendBox.addEventListener("pointermove", onTrendPointer);
+        trendBox.addEventListener("pointerdown", onTrendPointer);
+        trendBox.addEventListener("pointerleave", function (e) {
+            if (e.pointerType !== "touch") hideChartTip();
+        });
+        trendBox.addEventListener("pointercancel", hideChartTip);
+
+        // 抽屉滚动或页面滚动时，浮层不能停在旧位置
+        document.getElementById("dwBody").addEventListener("scroll", hideChartTip, {passive: true});
+        window.addEventListener("scroll", hideChartTip, {passive: true});
 
         document.getElementById("dwClose").addEventListener("click", closeDetail);
         document.getElementById("drawerMask").addEventListener("click", closeDetail);
@@ -145,6 +215,9 @@
         }
         if (state.roomId) {
             params.roomId = state.roomId;
+        }
+        if (state.keyword) {
+            params.keyword = state.keyword;
         }
         return params;
     }
@@ -235,7 +308,11 @@
         const category = catSel ? catSel.value : "";
         const level = lvSel ? lvSel.value : "";
         const keyword = searchEl ? searchEl.value.trim() : "";
-        const params = {days: state.days > 0 ? state.days : 3650, limit: 100};
+        const params = {
+            days: state.days > 0 ? state.days : 3650,
+            limit: state.alertSize,
+            offset: state.alertPage * state.alertSize
+        };
         if (category) params.category = category;
         if (level) params.level = level;
         if (keyword) params.keyword = keyword;
@@ -244,12 +321,20 @@
             box.innerHTML = '<div class="empty" style="padding:26px 0">'
                 + esc((data && data.error) || "告警记录不可用") + "</div>";
             if (hint) hint.textContent = "";
+            renderPager("alertPager", "alertPageInfo", "alertPrevPage", "alertNextPage",
+                state.alertPage, 1, 0, state.alertSize);
             return;
         }
         renderAlertCategories(data.categories || [], category);
         const list = data.list || [];
         const total = data.total || 0;
         const byLevel = data.byLevel || {};
+        state.alertTotal = total;
+        const pageCount = Math.max(1, Math.ceil(total / state.alertSize));
+        if (state.alertPage >= pageCount) {
+            state.alertPage = pageCount - 1;
+            return loadAlerts();
+        }
         const parts = [];
         ["ERROR", "WARN", "INFO"].forEach(function (lv) {
             if (byLevel[lv]) parts.push(LEVEL_LABEL[lv] + " " + byLevel[lv]);
@@ -257,9 +342,10 @@
         if (hint) {
             let text = "共 " + total + " 条" + (parts.length ? " · " + parts.join(" / ") : "");
             if (keyword) text += " · 搜索「" + keyword + "」";
-            if (total > list.length) text += " · 仅显示前 " + list.length + " 条";
             hint.textContent = text;
         }
+        renderPager("alertPager", "alertPageInfo", "alertPrevPage", "alertNextPage",
+            state.alertPage, pageCount, total, state.alertSize);
         if (!list.length) {
             const filtered = category || level || keyword;
             box.innerHTML = '<div class="empty" style="padding:26px 0">'
@@ -268,6 +354,21 @@
             return;
         }
         box.innerHTML = list.map(alertHtml).join("");
+    }
+
+    /**
+     * 场次 / 告警共用分页条：页码从 0 开始，显示时从 1 开始。
+     */
+    function renderPager(pagerId, infoId, prevId, nextId, page, pageCount, total, pageSize) {
+        const pager = document.getElementById(pagerId);
+        if (!pager) return;
+        const info = document.getElementById(infoId);
+        const prev = document.getElementById(prevId);
+        const next = document.getElementById(nextId);
+        pager.style.display = total > 0 ? "flex" : "none";
+        if (info) info.textContent = "第 " + (page + 1) + " / " + pageCount + " 页 · 每页 " + pageSize + " 条";
+        if (prev) prev.disabled = page <= 0;
+        if (next) next.disabled = page >= pageCount - 1;
     }
 
     function renderAlertCategories(categories, selected) {
@@ -437,13 +538,207 @@
         if (el) el.textContent = value;
     }
 
+    // ------------------------------------------------------------------ 图表交互
+
+    /**
+     * 图表浮层：桌面悬停、移动端点按都走同一套逻辑。
+     * SVG <title> 在触屏上不会稳定弹出，所以不再依赖原生 tooltip。
+     */
+    function initChartTip() {
+        chartTip = document.getElementById("chartTip");
+        if (!chartTip) return;
+        document.addEventListener("pointerdown", function (e) {
+            if (!chartTip || chartTip.hidden) return;
+            if (e.target && e.target.closest && e.target.closest("#trend, .curve")) return;
+            hideChartTip();
+        }, true);
+    }
+
+    function resetCurveMark(svg) {
+        if (!svg) return;
+        const guide = svg.querySelector(".chart-guide");
+        const dot = svg.querySelector(".chart-dot");
+        if (guide) guide.style.display = "none";
+        if (dot) dot.style.display = "none";
+    }
+
+    function clearChartMarks() {
+        document.querySelectorAll("#trend rect.bar.active").forEach(function (el) {
+            el.classList.remove("active");
+        });
+        document.querySelectorAll(".curve svg").forEach(resetCurveMark);
+    }
+
+    function hideChartTip() {
+        if (chartTip) {
+            chartTip.classList.remove("show", "below");
+            chartTip.hidden = true;
+        }
+        clearChartMarks();
+    }
+
+    function showChartTip(clientX, clientY, title, value, sub) {
+        if (!chartTip) return;
+        chartTip.innerHTML = "";
+        const titleEl = document.createElement("div");
+        titleEl.className = "ct-title";
+        titleEl.textContent = title || "";
+        const valueEl = document.createElement("div");
+        valueEl.className = "ct-value";
+        valueEl.textContent = value || "";
+        chartTip.appendChild(titleEl);
+        chartTip.appendChild(valueEl);
+        if (sub) {
+            const subEl = document.createElement("div");
+            subEl.className = "ct-sub";
+            subEl.textContent = sub;
+            chartTip.appendChild(subEl);
+        }
+        chartTip.hidden = false;
+        chartTip.classList.add("show");
+
+        const margin = 8;
+        const half = chartTip.offsetWidth / 2;
+        const height = chartTip.offsetHeight;
+        const maxLeft = Math.max(half + margin, window.innerWidth - half - margin);
+        const left = Math.min(Math.max(clientX, half + margin), maxLeft);
+        const below = clientY - height - 10 < margin;
+        chartTip.classList.toggle("below", below);
+        chartTip.style.left = Math.round(left) + "px";
+        chartTip.style.top = Math.round(below ? clientY + 14 : clientY - 10) + "px";
+    }
+
+    /**
+     * 概览柱状图：按横向位置找最近的柱子；触屏点按也能看到当天场次。
+     */
+    function onTrendPointer(e) {
+        const box = document.getElementById("trend");
+        const info = box && box._trendInfo;
+        if (!info || !info.days || !info.days.length) return;
+        const svg = box.querySelector("svg");
+        if (!svg) return;
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const ratio = (e.clientX - rect.left) / rect.width;
+        let idx = Math.floor((ratio * info.width - info.padX) / info.slot);
+        idx = Math.max(0, Math.min(info.days.length - 1, idx));
+        const day = info.days[idx] || {};
+        const bar = info.bars[idx] || {y: info.height - info.padB};
+        clearChartMarks();
+        const bars = box.querySelectorAll("rect.bar");
+        if (bars[idx]) bars[idx].classList.add("active");
+        const cx = info.padX + info.slot * idx + info.slot / 2;
+        showChartTip(
+            rect.left + cx / info.width * rect.width,
+            rect.top + bar.y / info.height * rect.height,
+            day.date || "",
+            (day.sessionCount || 0) + " 场",
+            "按天场次分布"
+        );
+    }
+
+    /**
+     * 场次详情里的曲线：点按/悬停显示时间 + 在线人数或留存比例。
+     */
+    function bindCurve(svg, points, kind) {
+        if (!svg || !points || points.length < 2) return;
+        const W = 520, H = 150, PL = 6, PR = 6, PT = 14, PB = 18;
+        const innerW = W - PL - PR;
+        const innerH = H - PT - PB;
+        let min = 0, max = 1;
+        if (kind !== "retention") {
+            const values = points.map(function (p) {
+                return Number(p.online) || 0;
+            });
+            min = Math.min.apply(null, values);
+            max = Math.max.apply(null, values);
+            if (max === min) max = min + 1;
+        }
+
+        function update(e) {
+            const rect = svg.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            const x = (e.clientX - rect.left) / rect.width * W;
+            let idx = Math.round(((x - PL) / innerW) * (points.length - 1));
+            idx = Math.max(0, Math.min(points.length - 1, idx));
+            const p = points[idx] || {};
+            const px = PL + innerW * (idx / (points.length - 1));
+            let py;
+            if (kind === "retention") {
+                py = PT + innerH * (1 - (Number(p.pct) || 0) / 100);
+            } else {
+                py = PT + innerH * (1 - ((Number(p.online) || 0) - min) / (max - min));
+            }
+
+            clearChartMarks();
+            const guide = svg.querySelector(".chart-guide");
+            const dot = svg.querySelector(".chart-dot");
+            if (guide) {
+                guide.setAttribute("x1", px.toFixed(1));
+                guide.setAttribute("x2", px.toFixed(1));
+                guide.setAttribute("y1", String(PT));
+                guide.setAttribute("y2", String(H - PB));
+                guide.style.display = "";
+            }
+            if (dot) {
+                dot.setAttribute("cx", px.toFixed(1));
+                dot.setAttribute("cy", py.toFixed(1));
+                dot.style.display = "";
+            }
+
+            const time = p.timeStr || fmtTime(p.ts);
+            if (kind === "retention") {
+                showChartTip(
+                    rect.left + px / W * rect.width,
+                    rect.top + py / H * rect.height,
+                    time,
+                    "留存 " + (p.pct == null ? "-" : p.pct + "%"),
+                    "在线 " + num(p.online)
+                );
+            } else {
+                showChartTip(
+                    rect.left + px / W * rect.width,
+                    rect.top + py / H * rect.height,
+                    time,
+                    "在线 " + num(p.online),
+                    "第 " + (idx + 1) + " / " + points.length + " 个采样点"
+                );
+            }
+        }
+
+        svg.addEventListener("pointermove", update);
+        svg.addEventListener("pointerdown", update);
+        svg.addEventListener("pointerleave", function (e) {
+            if (e.pointerType !== "touch") {
+                resetCurveMark(svg);
+                hideChartTip();
+            }
+        });
+        svg.addEventListener("pointercancel", hideChartTip);
+    }
+
+    function bindCurveCharts(metrics, retention) {
+        const onlineSvg = document.querySelector('#dwBody svg[data-chart="online"]');
+        if (onlineSvg) bindCurve(onlineSvg, onlinePoints(metrics), "online");
+        const retentionSvgEl = document.querySelector('#dwBody svg[data-chart="retention"]');
+        if (retentionSvgEl && retention) bindCurve(retentionSvgEl, retention.points, "retention");
+    }
+
+    function onlinePoints(metrics) {
+        return (metrics || []).filter(function (m) {
+            return m.online !== null && m.online !== undefined;
+        });
+    }
+
     /**
      * 按天柱状图：纯 SVG，无第三方图表库，避免多引一个 js 资源
      */
     function renderTrend(days) {
+        hideChartTip();
         const box = document.getElementById("trend");
         const hint = document.getElementById("trendHint");
         if (!days.length) {
+            box._trendInfo = null;
             box.innerHTML = '<div class="empty" style="padding:26px 0">该时间段没有场次</div>';
             hint.textContent = "";
             return;
@@ -454,28 +749,43 @@
         })) || 1;
         const slot = (width - padX * 2) / days.length;
         const barW = Math.max(4, Math.min(26, slot * 0.56));
+        const barBoxes = [];
         let bars = "";
         days.forEach(function (d, i) {
             const v = d.sessionCount || 0;
             const h = Math.max(2, (height - padB - padT) * (v / max));
             const x = padX + slot * i + (slot - barW) / 2;
             const y = height - padB - h;
-            bars += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1)
-                + '" height="' + h.toFixed(1) + '" rx="3" fill="#6366f1" opacity="' + (0.35 + 0.55 * (v / max)).toFixed(2) + '">'
-                + "<title>" + esc(d.date + "：" + v + " 场") + "</title></rect>";
+            barBoxes.push({x: x, y: y, height: h});
+            bars += '<rect class="bar" data-index="' + i + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1)
+                + '" width="' + barW.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="3" fill="#6366f1" opacity="'
+                + (0.35 + 0.55 * (v / max)).toFixed(2) + '"></rect>';
             // 日期只在首尾和稀疏位置标注，避免挤成一团
             if (days.length <= 10 || i === 0 || i === days.length - 1 || i % Math.ceil(days.length / 6) === 0) {
                 bars += '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (height - 5)
                     + '" font-size="9" fill="#8b93a7" text-anchor="middle">' + esc(shortDate(d.date)) + "</text>";
             }
         });
+        const hitY = padT;
+        const hitH = height - padB - padT;
         box.innerHTML = '<svg viewBox="0 0 ' + width + " " + height + '" preserveAspectRatio="none">'
             + '<line x1="0" y1="' + (height - padB) + '" x2="' + width + '" y2="' + (height - padB)
-            + '" stroke="#e9ebf2" stroke-width="1"/>' + bars + "</svg>";
+            + '" stroke="#e9ebf2" stroke-width="1"/>' + bars
+            + '<rect x="' + padX + '" y="' + hitY + '" width="' + (width - padX * 2) + '" height="' + hitH
+            + '" fill="transparent" pointer-events="all" style="cursor:pointer"></rect></svg>';
+        box._trendInfo = {
+            days: days,
+            bars: barBoxes,
+            width: width,
+            height: height,
+            padX: padX,
+            padB: padB,
+            slot: slot
+        };
         const totalSessions = days.reduce(function (a, d) {
             return a + (d.sessionCount || 0);
         }, 0);
-        hint.textContent = days.length + " 天 · 共 " + totalSessions + " 场";
+        hint.textContent = days.length + " 天 · 共 " + totalSessions + " 场 · 点按柱子看明细";
     }
 
     // ------------------------------------------------------------------ 列表
@@ -500,25 +810,32 @@
         }
         state.list = data.list || [];
         state.total = data.total || 0;
+        const pageCount = Math.max(1, Math.ceil(state.total / state.size));
+        if (state.page >= pageCount) {
+            state.page = pageCount - 1;
+            return loadSessions();
+        }
 
         if (!state.list.length) {
             body.innerHTML = "";
             empty.style.display = "block";
-            empty.textContent = "暂无场次记录";
-            pager.style.display = "none";
-            hint.textContent = "";
+            empty.textContent = state.keyword
+                ? "没有匹配的场次，试试更换关键词或调整筛选条件"
+                : "暂无场次记录";
+            hint.textContent = state.keyword ? "共 0 场 · 搜索「" + state.keyword + "」" : "";
+            renderPager("pager", "pageInfo", "prevPage", "nextPage",
+                state.page, pageCount, 0, state.size);
             return;
         }
 
         empty.style.display = "none";
-        hint.textContent = "共 " + state.total + " 场";
+        let hintText = "共 " + state.total + " 场";
+        if (state.keyword) hintText += " · 搜索「" + state.keyword + "」";
+        hint.textContent = hintText;
         body.innerHTML = state.list.map(rowHtml).join("");
 
-        const pageCount = Math.max(1, Math.ceil(state.total / state.size));
-        pager.style.display = pageCount > 1 ? "flex" : "none";
-        document.getElementById("pageInfo").textContent = (state.page + 1) + " / " + pageCount;
-        document.getElementById("prevPage").disabled = state.page <= 0;
-        document.getElementById("nextPage").disabled = state.page >= pageCount - 1;
+        renderPager("pager", "pageInfo", "prevPage", "nextPage",
+            state.page, pageCount, state.total, state.size);
     }
 
     function rowHtml(s) {
@@ -609,6 +926,7 @@
     // ------------------------------------------------------------------ 详情
 
     async function openDetail(id) {
+        hideChartTip();
         document.getElementById("drawerMask").classList.add("show");
         document.getElementById("drawer").classList.add("show");
         document.getElementById("dwTitle").textContent = "场次 #" + id;
@@ -666,11 +984,11 @@
             html += '<div class="sec-title">直播标题</div><div class="rec"><div class="n">' + esc(s.title) + "</div></div>";
         }
 
-        html += '<div class="sec-title">在线人数曲线 <span class="hint muted">' + metrics.length + " 个采样点</span></div>";
+        html += '<div class="sec-title">在线人数曲线 <span class="hint muted">' + metrics.length + " 个采样点 · 点按查看</span></div>";
         html += '<div class="curve">' + curveSvg(metrics) + "</div>";
 
         const retention = retentionData(metrics);
-        html += '<div class="sec-title">观众留存曲线 <span class="hint muted">采样峰值 = 100%</span></div>';
+        html += '<div class="sec-title">观众留存曲线 <span class="hint muted">采样峰值 = 100% · 点按查看</span></div>';
         if (retention) {
             html += '<div class="curve">' + retentionSvg(retention) + "</div>";
             html += '<div class="ret-stats">'
@@ -700,6 +1018,7 @@
         }
 
         document.getElementById("dwBody").innerHTML = html;
+        bindCurveCharts(metrics, retention);
     }
 
     function kv(k, v) {
@@ -707,6 +1026,7 @@
     }
 
     function closeDetail() {
+        hideChartTip();
         document.getElementById("drawerMask").classList.remove("show");
         document.getElementById("drawer").classList.remove("show");
     }
@@ -715,9 +1035,7 @@
      * 在线曲线：折线 + 面积填充，自动忽略平台未提供的空采样点
      */
     function curveSvg(metrics) {
-        const points = metrics.filter(function (m) {
-            return m.online !== null && m.online !== undefined;
-        });
+        const points = onlinePoints(metrics);
         if (points.length < 2) {
             return '<div class="empty" style="padding:30px 0">采样点不足，无法绘制曲线</div>';
         }
@@ -746,7 +1064,7 @@
         const area = line + "L" + xOf(points.length - 1).toFixed(1) + " " + (height - padB)
             + " L" + padL + " " + (height - padB) + " Z";
 
-        return '<svg viewBox="0 0 ' + width + " " + height + '" preserveAspectRatio="none">'
+        return '<svg data-chart="online" viewBox="0 0 ' + width + " " + height + '" preserveAspectRatio="none">'
             + '<defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">'
             + '<stop offset="0%" stop-color="#6366f1" stop-opacity="0.26"/>'
             + '<stop offset="100%" stop-color="#6366f1" stop-opacity="0.02"/></linearGradient></defs>'
@@ -758,6 +1076,11 @@
             + '<text x="' + (width - padR) + '" y="' + (height - 4)
             + '" font-size="10" fill="#8b93a7" text-anchor="end">'
             + esc(shortTime(points[points.length - 1].timeStr || points[points.length - 1].ts)) + "</text>"
+            + '<line class="chart-guide" x1="0" y1="' + padT + '" x2="0" y2="' + (height - padB)
+            + '" style="display:none"/>'
+            + '<circle class="chart-dot" cx="0" cy="0" r="3.5" style="display:none"/>'
+            + '<rect class="chart-hit" x="' + padL + '" y="' + padT + '" width="' + innerW
+            + '" height="' + innerH + '" fill="transparent" pointer-events="all" style="cursor:crosshair"></rect>'
             + "</svg>";
     }
 
@@ -836,7 +1159,7 @@
                 + '" stroke="#fff" stroke-width="2" paint-order="stroke" font-size="9" fill="#b3b9c9">' + v + "%</text>";
         });
 
-        return '<svg viewBox="0 0 ' + width + " " + height + '" preserveAspectRatio="none">'
+        return '<svg data-chart="retention" viewBox="0 0 ' + width + " " + height + '" preserveAspectRatio="none">'
             + '<defs><linearGradient id="g2" x1="0" y1="0" x2="0" y2="1">'
             + '<stop offset="0%" stop-color="#10b981" stop-opacity="0.24"/>'
             + '<stop offset="100%" stop-color="#10b981" stop-opacity="0.02"/></linearGradient></defs>'
@@ -850,6 +1173,11 @@
             + '<text x="' + (width - padR) + '" y="' + (height - 4)
             + '" font-size="10" fill="#8b93a7" text-anchor="end">'
             + esc(shortTime(points[points.length - 1].timeStr || points[points.length - 1].ts)) + "</text>"
+            + '<line class="chart-guide" x1="0" y1="' + padT + '" x2="0" y2="' + (height - padB)
+            + '" style="display:none"/>'
+            + '<circle class="chart-dot retention" cx="0" cy="0" r="3.5" style="display:none"/>'
+            + '<rect class="chart-hit" x="' + padL + '" y="' + padT + '" width="' + innerW
+            + '" height="' + innerH + '" fill="transparent" pointer-events="all" style="cursor:crosshair"></rect>'
             + "</svg>";
     }
 

@@ -6,6 +6,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.lmr.http_server.util.AuthResolvers;
+import cn.zhangheng.lmr.http_server.util.ConfigCrypto;
 import cn.zhangheng.record.bean.Constant;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
@@ -36,38 +37,31 @@ import java.util.Properties;
 /**
  * 系统配置文件（xxxr.setting）读写：私密接口，需操作秘钥。
  * 只允许读写工作目录下的固定文件名，避免任意文件写入。
+ * <p>
+ * 除兼容旧前端的 /raw、/save 外，面板优先走 /rawEncrypted、/saveEncrypted：
+ * RSA-OAEP 保护一次性 AES 密钥，AES-256-GCM 保护配置正文，避免邮箱授权码、机器人 token、
+ * 平台 Cookie 等在 HTTP 链路上明文出现。
  */
 @Slf4j
 public class ConfigHandler extends AnnotationHandler {
+
+    /** 加密请求时间戳允许的偏差，避免旧密文被长期重放 */
+    private static final long ENCRYPTED_TS_WINDOW_MS = 5 * 60 * 1000L;
 
     public ConfigHandler(String prefix) {
         super(prefix, AuthResolvers.defaults());
     }
 
     /**
-     * 读取配置文件原文（保留注释与空行，便于直接编辑）
+     * 读取配置文件原文（保留注释与空行，便于直接编辑）。
+     * 兼容旧前端，返回明文；新面板请使用 /rawEncrypted。
      */
     @Endpoint(value = "/raw", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT)
     public void raw(RequestContext ctx) {
+        noStore(ctx);
         Message<Object> msg = ctx.message();
-        File file = configFile();
-        if (!file.isFile()) {
-            msg.setCode(1);
-            msg.setMessage("配置文件不存在：" + file.getAbsolutePath());
-            return;
-        }
         try {
-            byte[] bytes = FileUtil.readBytes(file);
-            Charset sourceCharset = detectCharset(bytes);
-            String content = new String(bytes, sourceCharset);
-            if (content.startsWith("\uFEFF")) content = content.substring(1);
-            // 兼容被 Properties 工具转义过的旧文件：把 Unicode 转义（uXXXX）还原成中文，避免面板里整片注释不可读
-            content = decodeUnicodeEscapes(content);
-            Map<String, Object> data = new HashMap<>();
-            data.put("path", file.getAbsolutePath());
-            data.put("content", content);
-            data.put("charset", sourceCharset.name());
-            data.put("lastModified", file.lastModified());
+            Map<String, Object> data = readConfigData();
             msg.setData(data);
             msg.setMessage(Constant.Setting_Name + " 读取成功");
         } catch (Exception e) {
@@ -77,22 +71,92 @@ public class ConfigHandler extends AnnotationHandler {
     }
 
     /**
-     * 保存配置文件：
+     * 返回本次进程的 RSA 公钥，前端用 Web Crypto 导入后加密一次性 AES 密钥。
+     */
+    @Endpoint(value = "/crypto", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT)
+    public void crypto(RequestContext ctx) {
+        noStore(ctx);
+        Message<Object> msg = ctx.message();
+        Map<String, Object> data = new HashMap<>();
+        data.put("alg", ConfigCrypto.ALGORITHM);
+        data.put("keyFormat", "spki");
+        data.put("publicKey", ConfigCrypto.publicKeyBase64());
+        msg.setData(data);
+        msg.setMessage("配置加密公钥获取成功");
+    }
+
+    /**
+     * 加密读取配置：请求只带 RSA 加密后的 AES 密钥，响应正文用该 AES 密钥加密。
+     */
+    @Endpoint(value = "/rawEncrypted", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
+    public void rawEncrypted(RequestContext ctx) {
+        noStore(ctx);
+        Message<Object> msg = ctx.message();
+        try {
+            JSONObject body = JSONUtil.parseObj(ctx.body());
+            checkTimestamp(body.getLong("ts", 0L));
+            byte[] aesKey = ConfigCrypto.decryptRsa(body.getStr("key"));
+            Map<String, Object> data = readConfigData();
+            Map<String, Object> encrypted = ConfigCrypto.encryptAes(aesKey, JSONUtil.toJsonStr(data));
+            msg.setData(encrypted);
+            msg.setMessage(Constant.Setting_Name + " 读取成功（加密传输）");
+        } catch (Exception e) {
+            msg.setCode(1);
+            msg.setMessage("加密读取配置失败，请刷新页面后重试");
+            log.warn("加密读取配置失败：{}", ThrowableUtil.getAllCauseMessage(e));
+        }
+    }
+
+    /**
+     * 保存配置文件（旧接口，明文 body）：
      * 1. 先校验能否被 Properties 正常解析，并保留关键键，避免写坏后程序起不来；
      * 2. 原文件备份为 xxxr.setting.bak；
      * 3. 写回后立即 ConfigKit.refresh 重新加载配置（端口/运行模式等需重启生效）。
      */
     @Endpoint(value = "/save", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
     public void save(RequestContext ctx) {
+        noStore(ctx);
         Message<Object> msg = ctx.message();
         try {
             JSONObject body = JSONUtil.parseObj(ctx.body());
-            String content = body.getStr("content");
-            if (StrUtil.isBlank(content)) {
-                msg.setCode(1);
-                msg.setMessage("配置内容不能为空");
-                return;
-            }
+            saveContent(body.getStr("content"), msg);
+        } catch (Exception e) {
+            msg.setCode(1);
+            msg.setMessage("保存配置文件失败：" + ThrowableUtil.getAllCauseMessage(e));
+        }
+    }
+
+    /**
+     * 加密保存配置：前端用 AES-256-GCM 加密 {content, ts}，AES 密钥用 RSA-OAEP 加密。
+     */
+    @Endpoint(value = "/saveEncrypted", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
+    public void saveEncrypted(RequestContext ctx) {
+        noStore(ctx);
+        Message<Object> msg = ctx.message();
+        try {
+            JSONObject body = JSONUtil.parseObj(ctx.body());
+            byte[] aesKey = ConfigCrypto.decryptRsa(body.getStr("key"));
+            String plain = ConfigCrypto.decryptAes(aesKey, body.getStr("iv"), body.getStr("data"));
+            JSONObject payload = JSONUtil.parseObj(plain);
+            checkTimestamp(payload.getLong("ts", 0L));
+            saveContent(payload.getStr("content"), msg);
+        } catch (Exception e) {
+            msg.setCode(1);
+            msg.setMessage("加密保存配置失败，请刷新页面后重试");
+            log.warn("加密保存配置失败：{}", ThrowableUtil.getAllCauseMessage(e));
+        }
+    }
+
+    /**
+     * 真正校验并写回配置，供明文/加密两个入口复用。
+     */
+    private void saveContent(String content, Message<Object> msg) {
+        if (StrUtil.isBlank(content)) {
+            msg.setCode(1);
+            msg.setMessage("配置内容不能为空");
+            return;
+        }
+        try {
             Properties properties = new Properties();
             try (Reader reader = new InputStreamReader(
                     new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)),
@@ -144,6 +208,40 @@ public class ConfigHandler extends AnnotationHandler {
             msg.setCode(1);
             msg.setMessage("保存配置文件失败：" + ThrowableUtil.getAllCauseMessage(e));
         }
+    }
+
+    /**
+     * 读取配置并整理成前端需要的字段
+     */
+    private Map<String, Object> readConfigData() throws Exception {
+        File file = configFile();
+        if (!file.isFile()) {
+            throw new IllegalStateException("配置文件不存在：" + file.getAbsolutePath());
+        }
+        byte[] bytes = FileUtil.readBytes(file);
+        Charset sourceCharset = detectCharset(bytes);
+        String content = new String(bytes, sourceCharset);
+        if (content.startsWith("\uFEFF")) content = content.substring(1);
+        // 兼容被 Properties 工具转义过的旧文件：把 Unicode 转义（uXXXX）还原成中文，避免面板里整片注释不可读
+        content = decodeUnicodeEscapes(content);
+        Map<String, Object> data = new HashMap<>();
+        data.put("path", file.getAbsolutePath());
+        data.put("content", content);
+        data.put("charset", sourceCharset.name());
+        data.put("lastModified", file.lastModified());
+        return data;
+    }
+
+    private static void checkTimestamp(long ts) {
+        long now = System.currentTimeMillis();
+        if (ts <= 0 || Math.abs(now - ts) > ENCRYPTED_TS_WINDOW_MS) {
+            throw new IllegalArgumentException("加密请求已过期，请刷新页面后重试");
+        }
+    }
+
+    private static void noStore(RequestContext ctx) {
+        ctx.exchange().getResponseHeaders().set("Cache-Control", "no-store, no-cache, must-revalidate");
+        ctx.exchange().getResponseHeaders().set("Pragma", "no-cache");
     }
 
     private static File configFile() {

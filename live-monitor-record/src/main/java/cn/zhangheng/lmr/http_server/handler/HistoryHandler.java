@@ -41,7 +41,7 @@ public class HistoryHandler extends AnnotationHandler {
     }
 
     /**
-     * 场次列表：支持按房间、平台、时间范围筛选与分页
+     * 场次列表：支持按房间、平台、时间范围、关键词筛选与分页
      */
     @Endpoint(value = "/sessions", match = Endpoint.Match.EXACT, auth = AuthPolicy.NORMAL)
     public void sessions(RequestContext ctx) {
@@ -53,19 +53,24 @@ public class HistoryHandler extends AnnotationHandler {
         Map<String, String> q = ctx.query();
         String roomId = StrUtil.trimToNull(q.get("roomId"));
         String platform = StrUtil.trimToNull(q.get("platform"));
+        String keyword = StrUtil.trimToNull(q.get("keyword"));
+        if (keyword != null && keyword.length() > 100) {
+            keyword = keyword.substring(0, 100);
+        }
         long[] range = resolveRange(q, 7);
         int limit = clamp(intParam(q, "limit", 50), 1, MAX_LIMIT);
         int offset = Math.max(0, intParam(q, "offset", 0));
         try {
-            List<LiveSession> list = store.listSessions(roomId, platform, range[0], range[1], limit, offset);
+            List<LiveSession> list = store.listSessions(roomId, platform, keyword, range[0], range[1], limit, offset);
             enrichLiveRecording(list);
-            int total = store.countSessions(roomId, platform, range[0], range[1]);
+            int total = store.countSessions(roomId, platform, keyword, range[0], range[1]);
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("total", total);
             data.put("limit", limit);
             data.put("offset", offset);
             data.put("from", range[0]);
             data.put("to", range[1]);
+            data.put("keyword", keyword);
             data.put("list", list);
             msg.setData(data);
             msg.setMessage("共 " + total + " 场");
@@ -122,9 +127,15 @@ public class HistoryHandler extends AnnotationHandler {
             return;
         }
         Map<String, String> q = ctx.query();
+        String roomId = StrUtil.trimToNull(q.get("roomId"));
+        String platform = StrUtil.trimToNull(q.get("platform"));
+        String keyword = StrUtil.trimToNull(q.get("keyword"));
+        if (keyword != null && keyword.length() > 100) {
+            keyword = keyword.substring(0, 100);
+        }
         long[] range = resolveRange(q, 30);
         try {
-            Map<String, Object> data = store.overview(range[0], range[1]);
+            Map<String, Object> data = store.overview(roomId, platform, keyword, range[0], range[1]);
             data.put("from", range[0]);
             data.put("to", range[1]);
             msg.setData(data);
