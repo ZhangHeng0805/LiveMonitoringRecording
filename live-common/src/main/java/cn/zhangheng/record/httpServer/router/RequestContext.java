@@ -29,6 +29,7 @@ public class RequestContext {
 
     private Map<String, String> query;
     private String body;
+    private boolean operationLogSkipped;
 
     public RequestContext(HttpExchange exchange, String prefix, String indexPath, String routePath) {
         this.exchange = exchange;
@@ -80,5 +81,18 @@ public class RequestContext {
             body = parseRequestBodyStr(exchange, java.nio.charset.StandardCharsets.UTF_8);
         }
         return body;
+    }
+
+    /**
+     * 本次请求不写操作日志。用于高频只读请求（如视频 Range 分片）自行降噪，
+     * 只有标注了 {@link cn.zhangheng.record.httpServer.annotation.OperationLog}
+     * 的接口会读取该标记。
+     */
+    public void skipOperationLog() {
+        this.operationLogSkipped = true;
+    }
+
+    public boolean isOperationLogSkipped() {
+        return operationLogSkipped;
     }
 }

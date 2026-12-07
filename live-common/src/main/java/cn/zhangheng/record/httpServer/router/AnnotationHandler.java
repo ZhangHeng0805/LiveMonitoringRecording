@@ -1,7 +1,12 @@
 package cn.zhangheng.record.httpServer.router;
 
+import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import cn.zhangheng.record.bean.Constant;
+import cn.zhangheng.record.httpServer.annotation.OperationLog;
+import cn.zhangheng.record.httpServer.annotation.OperationLogs;
 import cn.zhangheng.record.httpServer.handle.JSONHandler;
 import cn.zhangheng.record.httpServer.util.HandlerUtils;
 import com.sun.net.httpserver.HttpExchange;
@@ -85,7 +90,8 @@ public abstract class AnnotationHandler extends JSONHandler {
             method.setAccessible(true);
             // 注解路径统一补前导斜杠，避免 "/refresh" 与 "refresh" 两种写法混用
             String path = endpoint.value().startsWith("/") ? endpoint.value() : "/" + endpoint.value();
-            Route route = new Route(endpoint, path, method, rateLimitResolver);
+            Route route = new Route(endpoint, path, method, method.getAnnotation(OperationLog.class),
+                    rateLimitResolver);
             if (endpoint.match() == Endpoint.Match.EXACT) {
                 exactRoutes.put(path, route);
             } else {
@@ -140,21 +146,32 @@ public abstract class AnnotationHandler extends JSONHandler {
         }
 
         RequestContext ctx = new RequestContext(httpExchange, prefix, indexPath, route.endpoint.value());
+        long operationStart = System.currentTimeMillis();
+        Throwable operationError = null;
         try {
-            route.method.invoke(this, ctx);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause() == null ? e : e.getCause();
-            Message<Object> msg = ctx.message();
-            msg.setCode(1);
-            msg.setTitle("接口异常！");
-            msg.setMessage(ThrowableUtil.getAllCauseMessage(cause));
-            log.error("{}{}接口异常:{}", prefix, indexPath, ThrowableUtil.getAllCauseMessage(cause));
-        } catch (Throwable e) {
-            Message<Object> msg = ctx.message();
-            msg.setCode(1);
-            msg.setTitle("接口异常！");
-            msg.setMessage(ThrowableUtil.getAllCauseMessage(e));
-            log.error("{}{}接口异常:{}", prefix, indexPath, ThrowableUtil.getAllCauseMessage(e));
+            try {
+                route.method.invoke(this, ctx);
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause() == null ? e : e.getCause();
+                operationError = cause;
+                Message<Object> msg = ctx.message();
+                msg.setCode(1);
+                msg.setTitle("接口异常！");
+                msg.setMessage(ThrowableUtil.getAllCauseMessage(cause));
+                log.error("{}{}接口异常:{}", prefix, indexPath, ThrowableUtil.getAllCauseMessage(cause));
+            } catch (Throwable e) {
+                operationError = e;
+                Message<Object> msg = ctx.message();
+                msg.setCode(1);
+                msg.setTitle("接口异常！");
+                msg.setMessage(ThrowableUtil.getAllCauseMessage(e));
+                log.error("{}{}接口异常:{}", prefix, indexPath, ThrowableUtil.getAllCauseMessage(e));
+            }
+        } finally {
+            // 只有显式标了 @OperationLog 的接口才记录；处理器可主动跳过高频分片请求
+            if (route.operationLog != null && !ctx.isOperationLogSkipped()) {
+                recordOperation(httpExchange, ctx, route, operationStart, operationError);
+            }
         }
 
         // 处理器若调用过脱敏判定，把结果放到响应头，前端可据此显示/判断是否脱敏
@@ -167,6 +184,89 @@ public abstract class AnnotationHandler extends JSONHandler {
         if (httpExchange.getResponseCode() == -1) {
             responseJson(httpExchange, ctx.message());
         }
+    }
+
+    /**
+     * 记录一条操作日志。任何字段异常都不能影响接口响应。
+     */
+    private void recordOperation(HttpExchange exchange, RequestContext ctx, Route route,
+                                 long startMs, Throwable error) {
+        try {
+            JSONObject out = JSONUtil.createObj();
+            out.set("t", DateUtil.now());
+            out.set("source", Constant.Application);
+            out.set("ip", HandlerUtils.getClientIP(exchange));
+            out.set("method", exchange.getRequestMethod());
+            out.set("path", exchange.getRequestURI().getPath());
+            out.set("route", route.path);
+            out.set("auth", route.endpoint.auth().name());
+            out.set("module", StrUtil.blankToDefault(route.operationLog.module(),
+                    getClass().getSimpleName()));
+            out.set("action", route.operationLog.value());
+
+            Map<String, String> query = ctx.query();
+            if (query != null && !query.isEmpty()) {
+                JSONObject params = JSONUtil.createObj();
+                for (Map.Entry<String, String> entry : query.entrySet()) {
+                    params.set(entry.getKey(), safeParam(entry.getKey(), entry.getValue()));
+                }
+                out.set("query", params);
+            }
+            if (route.operationLog.includeBody()) {
+                try {
+                    String body = ctx.body();
+                    if (StrUtil.isNotBlank(body)) {
+                        out.set("body", truncate(oneLine(body), 2000));
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+
+            int code = ctx.message().getCode();
+            String message = ctx.message().getMessage();
+            if (StrUtil.isBlank(message) && error != null) {
+                message = ThrowableUtil.getAllCauseMessage(error);
+            }
+            out.set("code", code);
+            out.set("success", code == 0);
+            out.set("message", truncate(oneLine(message), 500));
+            if (error != null) {
+                out.set("error", truncate(oneLine(ThrowableUtil.getAllCauseMessage(error)), 500));
+            }
+            out.set("durationMs", Math.max(0L, System.currentTimeMillis() - startMs));
+            out.set("ua", truncate(oneLine(HandlerUtils.getRequestUserAgent(exchange)), 180));
+            OperationLogs.write(out.toString());
+        } catch (Throwable e) {
+            log.warn("写操作日志失败：{}", ThrowableUtil.getAllCauseMessage(e));
+        }
+    }
+
+    private static String safeParam(String key, String value) {
+        if (key == null) {
+            return value;
+        }
+        String lower = key.toLowerCase();
+        if (lower.contains("password") || lower.contains("passwd") || lower.contains("pwd")
+                || lower.equals("token") || lower.endsWith("token")
+                || lower.equals("secret") || lower.endsWith("secret")
+                || lower.equals("actionkey") || lower.equals("apikey")
+                || lower.equals("accesskey") || lower.equals("secretkey")
+                || lower.contains("authorization") || lower.contains("cookie")
+                || lower.equals("sign") || lower.endsWith("sign")) {
+            return "***";
+        }
+        return truncate(value, 500);
+    }
+
+    private static String oneLine(String text) {
+        return text == null ? null : text.replace('\r', ' ').replace('\n', ' ').trim();
+    }
+
+    private static String truncate(String text, int maxLength) {
+        if (text == null || text.length() <= maxLength) {
+            return text;
+        }
+        return text.substring(0, maxLength) + "...";
     }
 
     /**
@@ -203,12 +303,15 @@ public abstract class AnnotationHandler extends JSONHandler {
         private final Endpoint endpoint;
         private final String path;
         private final Method method;
+        private final OperationLog operationLog;
         private final FixedWindowRateLimiter limiter;
 
-        private Route(Endpoint endpoint, String path, Method method, RateLimitResolver resolver) {
+        private Route(Endpoint endpoint, String path, Method method, OperationLog operationLog,
+                      RateLimitResolver resolver) {
             this.endpoint = endpoint;
             this.path = path;
             this.method = method;
+            this.operationLog = operationLog;
             RateLimit rate = endpoint.rate();
             if (rate == null) {
                 this.limiter = null;

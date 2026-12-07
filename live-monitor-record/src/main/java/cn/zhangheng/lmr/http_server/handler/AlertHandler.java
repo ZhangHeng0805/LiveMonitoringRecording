@@ -8,6 +8,7 @@ import cn.zhangheng.lmr.http_server.util.AuthResolvers;
 import cn.zhangheng.record.alert.AlertService;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.health.RecordHealthMonitor;
+import cn.zhangheng.record.httpServer.annotation.OperationLog;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
 import cn.zhangheng.record.httpServer.router.AuthPolicy;
 import cn.zhangheng.record.httpServer.router.Endpoint;
@@ -52,6 +53,7 @@ public class AlertHandler extends AnnotationHandler {
      * 发一条测试告警（同步等待结果），用于确认渠道地址是否可用
      * 请求体可选：{"title":"...","content":"..."}
      */
+    @OperationLog(value = "发送测试告警", module = "通知告警", includeBody = true)
     @Endpoint(value = "/test", match = Endpoint.Match.EXACT, auth = AuthPolicy.PRIVATE, methods = {"POST"})
     public void test(RequestContext ctx) {
         Message<Object> msg = ctx.message();

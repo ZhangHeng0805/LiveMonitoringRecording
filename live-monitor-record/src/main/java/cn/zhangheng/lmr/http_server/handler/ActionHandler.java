@@ -8,6 +8,7 @@ import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.douyin.browser.DouYinUrlParse;
 import cn.zhangheng.record.activation.TrialState;
 import cn.zhangheng.record.bean.Setting;
+import cn.zhangheng.record.httpServer.annotation.OperationLog;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
 import cn.zhangheng.record.httpServer.router.AuthPolicy;
 import cn.zhangheng.record.httpServer.router.Endpoint;
@@ -127,6 +128,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 开始/停止监听：私密接口，必须有秘钥令牌
      */
+    @OperationLog(value = "启动/停止监听", module = "直播监听")
     @Endpoint(value = "/monitor", auth = AuthPolicy.PRIVATE)
     public void monitor(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -141,6 +143,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 开始/停止录制：私密接口
      */
+    @OperationLog(value = "启动/停止录制", module = "录制控制")
     @Endpoint(value = "/record", auth = AuthPolicy.PRIVATE)
     public void record(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -155,6 +158,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 开始/停止弹幕录制：私密接口，抖音、B 站支持
      */
+    @OperationLog(value = "启动/停止弹幕录制", module = "弹幕录制")
     @Endpoint(value = "/subtitle", auth = AuthPolicy.PRIVATE)
     public void subtitle(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -169,6 +173,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 新增监听房间：私密接口
      */
+    @OperationLog(value = "新增监听房间", module = "房间管理")
     @Endpoint(value = "/addRoom", auth = AuthPolicy.PRIVATE)
     public void addRoom(RequestContext ctx) throws IOException {
         Message<Object> msg = ctx.message();
@@ -178,6 +183,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 删除监听房间：私密接口
      */
+    @OperationLog(value = "删除监听房间", module = "房间管理")
     @Endpoint(value = "/delRoom", auth = AuthPolicy.PRIVATE)
     public void delRoom(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -192,6 +198,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 修改房间设置：私密接口
      */
+    @OperationLog(value = "修改房间设置", module = "房间管理")
     @Endpoint(value = "/setting", auth = AuthPolicy.PRIVATE)
     public void setting(RequestContext ctx) throws IOException {
         Message<Object> msg = ctx.message();
@@ -230,6 +237,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 销毁浏览器实例：私密接口
      */
+    @OperationLog(value = "销毁浏览器实例", module = "浏览器")
     @Endpoint(value = "/destroyBrowser", auth = AuthPolicy.PRIVATE)
     public void destroyBrowser(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -240,6 +248,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 关闭浏览器实例：私密接口
      */
+    @OperationLog(value = "关闭浏览器实例", module = "浏览器")
     @Endpoint(value = "/closeBrowser", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT)
     public void closeBrowser(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -250,6 +259,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 重启浏览器（关闭后按当前无头配置立即重新启动）：私密接口
      */
+    @OperationLog(value = "重启浏览器", module = "浏览器")
     @Endpoint(value = "/restartBrowser", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT)
     public void restartBrowser(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -261,6 +271,7 @@ public class ActionHandler extends AnnotationHandler {
      * 切换浏览器无头/有头模式并重启（运行中修改不生效，必须重启才会按新配置启动）：私密接口
      * 参数：headless=true/false
      */
+    @OperationLog(value = "切换浏览器无头模式", module = "浏览器")
     @Endpoint(value = "/setHeadless", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
     public void setHeadless(RequestContext ctx) throws IOException {
         Message<Object> msg = ctx.message();
@@ -284,6 +295,7 @@ public class ActionHandler extends AnnotationHandler {
      * 启动内网穿透（cpolar）：私密接口
      * 后台线程启动，公网地址需要几秒后由 cpolar 输出解析得到
      */
+    @OperationLog(value = "启动内网穿透", module = "内网穿透")
     @Endpoint(value = "/cpolarStart", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
     public void cpolarStart(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -310,6 +322,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 停止内网穿透（cpolar）：私密接口
      */
+    @OperationLog(value = "停止内网穿透", module = "内网穿透")
     @Endpoint(value = "/cpolarStop", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
     public void cpolarStop(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -331,6 +344,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 手动把当前公网地址同步到 Git 配置：私密接口（后台队列执行）
      */
+    @OperationLog(value = "同步公网地址到 Git 配置", module = "内网穿透")
     @Endpoint(value = "/cpolarUpdateGit", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
     public void cpolarUpdateGit(RequestContext ctx) {
         Message<Object> msg = ctx.message();
@@ -357,6 +371,7 @@ public class ActionHandler extends AnnotationHandler {
     /**
      * 退出程序：私密接口，仅凭秘钥令牌即可，不再额外要求 actionKey 参数
      */
+    @OperationLog(value = "退出程序", module = "系统")
     @Endpoint(value = "/exit", auth = AuthPolicy.PRIVATE)
     public void exit(RequestContext ctx) {
         Message<Object> msg = ctx.message();

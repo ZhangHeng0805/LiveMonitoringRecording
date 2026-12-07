@@ -213,7 +213,7 @@ function ensureApiToken(force) {
  *
  * 运行期覆盖（不改代码即可调整）：
  *   localStorage.setItem("lmr.api.authRules", '[{"match":"action/","mode":"private"}]')
- *   或 {"action/":"private","api/videoParsing":"public"} 这种 map 写法
+ *   或 {"action/":"private","api/rooms":"optional-secret"} 这种 map 写法
  *   覆盖项优先级高于内置表；mode 写 "auto" 表示撤销该条覆盖
  * 控制台调试：LmrAuthRules.list() / .set("action/monitor","private") / .resolve(url)
  * ========================================================================== */
@@ -242,7 +242,7 @@ const API_AUTH_RULES = [
     // {match: "client-info/log", mode: API_AUTH_MODE.PRIVATE},         // 埋点日志原文含 IP，属私密
     {match: "client-info/", mode: API_AUTH_MODE.PUBLIC},             // 埋点上报
     // {match: "info/", mode: API_AUTH_MODE.PUBLIC},                    // 线程/计数只读
-    {match: "api/videoParsing", mode: API_AUTH_MODE.PUBLIC},         // 抖音作品解析
+    {match: "api/videoParsing", mode: API_AUTH_MODE.NORMAL},         // 抖音作品解析：普通令牌
     {match: "api/rooms", mode: API_AUTH_MODE.OPTIONAL_SECRET},        // 房间列表：验证过秘钥给全量，否则脱敏
     // 普通接口，但携带秘钥令牌时后端返回未脱敏数据；未验证/令牌过期则保持脱敏
     {match: "info/browser", mode: API_AUTH_MODE.OPTIONAL_SECRET},

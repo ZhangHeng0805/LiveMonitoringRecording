@@ -6,6 +6,7 @@ import cn.hutool.json.JSONUtil;
 import cn.zhangheng.common.cache.CacheWithOnceLoadHelper;
 import cn.zhangheng.douyin.bean.work.DouYinWork;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.httpServer.annotation.OperationLog;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
 import cn.zhangheng.record.httpServer.router.AuthPolicy;
 import cn.zhangheng.record.httpServer.router.Endpoint;
@@ -87,9 +88,10 @@ public class ApiHandler extends AnnotationHandler {
     }
 
     /**
-     * 抖音作品解析：完全公开，按来源 IP 做轻量限流，阈值实时读 server.api.parsePerMinute（0 为不限）
+     * 抖音作品解析：普通令牌即可访问，按来源 IP 做轻量限流，阈值实时读 server.api.parsePerMinute（0 为不限）
      */
-    @Endpoint(value = "/videoParsing", auth = AuthPolicy.PUBLIC)
+    @OperationLog(value = "抖音作品解析", module = "抖音解析")
+    @Endpoint(value = "/videoParsing", auth = AuthPolicy.NORMAL)
     @RateLimit(configKey = "server.api.parsePerMinute", limit = 3)
     public void videoParsing(RequestContext ctx) throws Exception {
         Message<Object> msg = ctx.message();

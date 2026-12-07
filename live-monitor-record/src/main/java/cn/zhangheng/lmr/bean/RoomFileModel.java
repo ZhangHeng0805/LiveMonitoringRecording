@@ -16,10 +16,11 @@ import java.nio.file.Path;
 public class RoomFileModel {
     private String id;
     private Path filePath;
-    private long startTime;
-    private long endTime;
+    // 会被监听线程写入、HTTP 线程读取：必须保证可见性，否则页面/停止/删除可能读到不同的旧值
+    private volatile long startTime;
+    private volatile long endTime;
     private Main main;
-    private boolean isRunning;
+    private volatile boolean isRunning;
     /** 是否已完成收尾。防止接口主动停止时的收尾，与监听线程退出后的 finally 收尾重复执行 */
     private volatile boolean ended;
 

@@ -282,8 +282,8 @@ pause
 
 | 级别 | 访问凭证 | 凭怎么拿 | 覆盖接口 |
 | --- | --- | --- | --- |
-| 公开 `PUBLIC` | 不需要令牌 | — | 页面/脚本/皮肤、`info/*`、`client-info/index`、`client-info/*` 埋点、`api/videoParsing` |
-| 普通 `NORMAL` | 普通令牌 | `action/token` 公开签发，无需秘钥 | `api/rooms`（返回体自动脱敏）、`action/refresh`、`action/parseDouYinLink` |
+| 公开 `PUBLIC` | 不需要令牌 | — | 页面/脚本/皮肤、`info/*`、`client-info/index`、`client-info/*` 埋点 |
+| 普通 `NORMAL` | 普通令牌 | `action/token` 公开签发，无需秘钥 | `api/rooms`（返回体自动脱敏）、`api/videoParsing`（抖音作品解析）、`action/refresh`、`action/parseDouYinLink` |
 | 私密 `PRIVATE` | 秘钥令牌 | `action/auth?actionKey=<设备标识ID>` 用操作秘钥换取 | `action/*` 写操作（监听/录制/新增/删除/设置/浏览器/退出）、`fileRes/*`、`room-recycle/*`、`client-info/log`、`config/*` |
 
 秘钥令牌也能访问普通接口；普通令牌访问私密接口一律 403。页面本身可公开分享，陌生人拿到普通令牌即可看实时面板，但敏感字段已脱敏。
@@ -309,7 +309,7 @@ pause
 
 - 鉴权失败返回 `403` + JSON 提示（私密接口提示需要秘钥令牌，普通接口提示可调用 `action/token` 获取）；前端收到 403 会自动换令牌并重试一次，仍失败才提示；
 - 服务端按顺序尝试：`Authorization: Bearer` → `?token=` → `_token` Cookie，任一通过即放行；
-- `api/rooms` 匿名/普通令牌访问时自动脱敏（剔除录制路径、平台 Cookie、通知地址），只有秘钥令牌或同源会话返回全量；`api/videoParsing`（抖音作品解析）完全公开，任何人可直接调用，但按来源 IP 限流（`server.api.parsePerMinute`，默认 3 次/分钟，超限返回 `429` + `Retry-After`）；
+- `api/rooms` 匿名/普通令牌访问时自动脱敏（剔除录制路径、平台 Cookie、通知地址），只有秘钥令牌或同源会话返回全量；`api/videoParsing`（抖音作品解析）需要普通令牌，按来源 IP 限流（`server.api.parsePerMinute`，默认 3 次/分钟，超限返回 `429` + `Retry-After`）；
 - 跨域响应已放开 `Authorization`、`Range` 请求头与 `Content-Range`、`Content-Length` 等响应头，录制文件的分片下载/断点续传在跨站下同样可用；`OPTIONS` 预检直接返回 `204`；
 - 退出接口 `action/exit` 是私密接口，只认秘钥令牌，不再额外校验 `actionKey` 参数，避免令牌泄露后被人远程关停；
 - `action/parseDouYinLink?shareLink=` 会对解析结果做校验：入参是纯数字时直接原样返回并提示「已是直播间号」；启动无头浏览器跳转后，只有最终地址命中 `live.douyin.com/{数字}`（或本身是纯数字）才回填房间号，否则返回 `code=1` 并说明返回内容，不会把普通网页地址当房间号写入；

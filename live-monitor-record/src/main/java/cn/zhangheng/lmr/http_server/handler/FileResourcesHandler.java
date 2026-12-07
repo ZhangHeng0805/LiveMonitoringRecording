@@ -2,6 +2,7 @@ package cn.zhangheng.lmr.http_server.handler;
 
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.httpServer.annotation.OperationLog;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
 import cn.zhangheng.record.httpServer.router.AuthPolicy;
 import cn.zhangheng.record.httpServer.router.Endpoint;
@@ -53,6 +54,7 @@ public class FileResourcesHandler extends AnnotationHandler {
     /**
      * 录制文件浏览/下载：整个 /fileRes 前缀共用一套鉴权
      */
+    @OperationLog(value = "浏览/下载录制文件", module = "文件资源")
     @Endpoint(value = "/", auth = AuthPolicy.NORMAL)
     public void fileResource(RequestContext ctx) throws IOException {
         HttpExchange httpExchange = ctx.exchange();
@@ -93,6 +95,11 @@ public class FileResourcesHandler extends AnnotationHandler {
                         message.setMessage(ThrowableUtil.toString(e));
                     }
                 } else {
+                    // 视频播放会产生大量 Range 分片；只记录“首次文件请求”（无 Range 或从 0 开始），
+                    // 后续分片不再写操作日志，避免把审计日志淹没。
+                    if (!isFirstFileRequest(httpExchange)) {
+                        ctx.skipOperationLog();
+                    }
                     responseFile(httpExchange, targetPath.toFile());
                     return;
                 }
@@ -151,6 +158,38 @@ public class FileResourcesHandler extends AnnotationHandler {
     private static final DateTimeFormatter GMT_DATE_FORMAT =
             DateTimeFormatter.RFC_1123_DATE_TIME.withLocale(Locale.US).withZone(ZoneOffset.UTC);
     private static final int BUFFER_SIZE = 1024 * 8; //缓冲区，优化大文件IO
+
+    /**
+     * 是否为文件的首次请求：
+     * 1. 无 Range（直接打开/下载/304 缓存协商）；
+     * 2. 有 Range，但只请求单段且起点为 0（播放器首次拉流）。
+     * 其余 Range 分片、断点续传、多段 Range 都跳过操作日志。
+     */
+    private static boolean isFirstFileRequest(HttpExchange exchange) {
+        Headers headers = exchange.getRequestHeaders();
+        String range = headers.getFirst("Range");
+        if (StrUtil.isBlank(range)) {
+            return true;
+        }
+        if (!range.startsWith("bytes=")) {
+            return false;
+        }
+        String spec = range.substring(6).trim();
+        if (spec.contains(",")) {
+            // 多段 Range 当前实现会退回全量响应，不当作首次请求，避免一次播放记多条
+            return false;
+        }
+        int dash = spec.indexOf('-');
+        if (dash <= 0) {
+            // suffix range（bytes=-500）请求的是文件尾部
+            return false;
+        }
+        try {
+            return Long.parseLong(spec.substring(0, dash).trim()) == 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
 
     public void responseFile(HttpExchange httpExchange, File file) throws IOException {
         Path filePath = file.toPath();

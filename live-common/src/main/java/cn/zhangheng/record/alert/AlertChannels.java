@@ -7,17 +7,21 @@ import cn.hutool.json.JSONUtil;
 import cn.zhangheng.record.bean.Constant;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
+import cn.zhangheng.record.util.MarkdownUtil;
 import cn.zhangheng.record.util.ShortcutKeys;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import javax.mail.Authenticator;
 import javax.mail.Message;
+import javax.mail.Multipart;
 import javax.mail.PasswordAuthentication;
 import javax.mail.Session;
 import javax.mail.Transport;
 import javax.mail.internet.InternetAddress;
+import javax.mail.internet.MimeBodyPart;
 import javax.mail.internet.MimeMessage;
+import javax.mail.internet.MimeMultipart;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -298,9 +302,25 @@ public final class AlertChannels {
                 message.addRecipient(Message.RecipientType.TO, new InternetAddress(to.trim()));
             }
         }
-        message.setSubject("【" + level.getDisplay() + "】" + title, StandardCharsets.UTF_8.name());
-        message.setText(content, StandardCharsets.UTF_8.name());
+        // AlertService 已给正式告警标题加过【提示】/【警告】等前缀，这里不能重复加；
+        // 仅对没有级别前缀的测试邮件等标题补一次，避免出现“【提示】【提示】”。
+        String subject = title == null ? "" : title.trim();
+        if (!subject.startsWith("【")) {
+            subject = "【" + level.getDisplay() + "】" + subject;
+        }
+        message.setSubject(subject, StandardCharsets.UTF_8.name());
+        // 同时保留纯文本和 HTML 两段：客户端不支持 HTML 时仍能看到完整内容，
+        // 支持 HTML 的客户端则能正常渲染 Markdown 的加粗、链接、列表和分隔线。
+        MimeBodyPart textPart = new MimeBodyPart();
+        textPart.setText(content, StandardCharsets.UTF_8.name());
+        MimeBodyPart htmlPart = new MimeBodyPart();
+        htmlPart.setContent(MarkdownUtil.toEmailHtml(content), "text/html; charset=UTF-8");
+        Multipart multipart = new MimeMultipart("alternative");
+        multipart.addBodyPart(textPart);
+        multipart.addBodyPart(htmlPart);
+        message.setContent(multipart);
         message.setSentDate(new Date());
+        message.saveChanges();
         Transport.send(message);
     }
 

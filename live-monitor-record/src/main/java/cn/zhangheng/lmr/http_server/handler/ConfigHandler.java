@@ -9,6 +9,7 @@ import cn.zhangheng.lmr.http_server.util.AuthResolvers;
 import cn.zhangheng.lmr.http_server.util.ConfigCrypto;
 import cn.zhangheng.record.bean.Constant;
 import cn.zhangheng.record.bean.Setting;
+import cn.zhangheng.record.httpServer.annotation.OperationLog;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
 import cn.zhangheng.record.httpServer.router.AuthPolicy;
 import cn.zhangheng.record.httpServer.router.Endpoint;
@@ -113,6 +114,7 @@ public class ConfigHandler extends AnnotationHandler {
      * 2. 原文件备份为 xxxr.setting.bak；
      * 3. 写回后立即 ConfigKit.refresh 重新加载配置（端口/运行模式等需重启生效）。
      */
+    @OperationLog(value = "保存配置文件（明文）", module = "配置管理")
     @Endpoint(value = "/save", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
     public void save(RequestContext ctx) {
         noStore(ctx);
@@ -129,6 +131,7 @@ public class ConfigHandler extends AnnotationHandler {
     /**
      * 加密保存配置：前端用 AES-256-GCM 加密 {content, ts}，AES 密钥用 RSA-OAEP 加密。
      */
+    @OperationLog(value = "保存配置文件（加密）", module = "配置管理")
     @Endpoint(value = "/saveEncrypted", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
     public void saveEncrypted(RequestContext ctx) {
         noStore(ctx);

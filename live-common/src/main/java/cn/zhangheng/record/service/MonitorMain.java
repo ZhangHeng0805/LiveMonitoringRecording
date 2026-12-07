@@ -274,10 +274,11 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     }
 
     public void stop() {
-        if (isRunning.compareAndSet(true,false)) {
+        // 停止指令先收敛运行标记，避免 onStart/下一轮循环把状态又改回运行中
+        isRunning.set(false);
+        if (roomMonitor != null) {
             roomMonitor.stop(true);
         }
-        // 停止指令一旦发出就收敛状态：worker 即使卡在无超时的网络 IO 里，页面也不会永远显示"运行中"
         status = MonitorStatus.END;
     }
 
@@ -320,12 +321,14 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             trayIconUtil.setClickListener(getClickListener());
             roomMonitor.setListener(listener);
             roomMonitor.registerMBean();
-            do {
+            while (getIsRunning()) {
                 long cycleStart = System.currentTimeMillis();
+                boolean cycleFailed = false;
                 try {
                     status = MonitorStatus.RUNNING;
                     roomMonitor.run(false);
                 } catch (Exception e) {
+                    cycleFailed = true;
                     status = MonitorStatus.ERROR;
                     log.error("直播间监听出现异常: {}", ThrowableUtil.getAllCauseMessage(e), e);
                     long retryDelay = TimeSleepUtil.nextDelay(monitorRetryPolicy);
@@ -337,6 +340,11 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                         return;
                     }
                 }
+                if (!cycleFailed) {
+                    // 一轮监听已正常结束（下播或被停止）。是否继续监听由 ApplicationMain
+                    // 按房间的 isLoop 决定，这里不要无条件重开，否则关闭循环监听的房间会再次启动
+                    break;
+                }
                 // 监听轮次秒退时留 1 秒间隔，避免空转刷日志、反复建 worker
                 long spentMs = System.currentTimeMillis() - cycleStart;
                 if (getIsRunning() && spentMs < 1000) {
@@ -346,7 +354,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     } catch (InterruptedException ignored) {
                     }
                 }
-            } while (getIsRunning());
+            }
         } finally {
             isRunning.set(false);
             status = MonitorStatus.END;
@@ -384,6 +392,12 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         return new M.RoomListener<R>() {
             @Override
             public void onStart() {
+                // stop() 已经发出后，可能还有一次 onStart 回调正在路上；
+                // 此时不能再把运行标记重置为 true，否则页面/删除校验会误判为仍在监听
+                if (!getIsRunning() || getIsForceStop()) {
+                    log.debug("监听已停止，忽略本次 onStart 状态恢复");
+                    return;
+                }
                 if (startLogCount++ == 0) {
                     log.info(Constant.Application + "开始监听! {}", owner);
                 } else {
@@ -400,29 +414,48 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
             @Override
             public void onStop() {
-                statistics(logUtil, room);
-                roomMonitor.stopSubtitle();//关闭弹幕
-                // 监听结束即场次结束，避免出现“永远进行中”的历史记录
-                SessionRecorder.close(room, "监听结束");
+                // 收尾的任何一步异常都不能阻断“已停止”状态落地：
+                // 否则 worker 已结束、页面却还显示运行中，删除时也会被 isRunning 拦住
+                try {
+                    statistics(logUtil, room);
+                } catch (Throwable t) {
+                    log.error("直播监听结束统计异常：{}", ThrowableUtil.getAllCauseMessage(t), t);
+                }
+                try {
+                    roomMonitor.stopSubtitle();//关闭弹幕
+                } catch (Throwable t) {
+                    log.error("直播监听结束关闭弹幕异常：{}", ThrowableUtil.getAllCauseMessage(t), t);
+                }
+                try {
+                    // 监听结束即场次结束，避免出现“永远进行中”的历史记录
+                    SessionRecorder.close(room, "监听结束");
+                } catch (Throwable t) {
+                    log.error("直播监听结束关闭场次异常：{}", ThrowableUtil.getAllCauseMessage(t), t);
+                }
                 isRunning.set(false);
                 String msg = "直播监听结束！" + owner;
                 log.info(msg);
-                if (!getIsForceStop()) {
-                    trayIconUtil.notifyMessage(msg);
-                    if (room.isLiving()) {
-                        // 监听停止时直播间还在播：不是真实下播，按“异常退出”走监听通知
-                        notifyMonitorStop("monitor-stop-error", "监听异常退出");
-                    } else if (livingNotified) {
-                        // 真正下播：按直播通知发送，默认息知/微信只订阅这一类
-                        livingNotified = false;
-                        notifyLivingEvent("living-end", "已下播 · " + room.getNickname(), null);
-                        notificationUtil.livingEndHandle();
-                    } else {
-                        // 从未成功开播就退出，同样不属于下播；按监听通知发送
-                        notifyMonitorStop("monitor-stop-error", "监听异常退出");
+                try {
+                    if (!getIsForceStop()) {
+                        trayIconUtil.notifyMessage(msg);
+                        if (room.isLiving()) {
+                            // 监听停止时直播间还在播：不是真实下播，按“异常退出”走监听通知
+                            notifyMonitorStop("monitor-stop-error", "监听异常退出");
+                        } else if (livingNotified) {
+                            // 真正下播：按直播通知发送，默认息知/微信只订阅这一类
+                            livingNotified = false;
+                            notifyLivingEvent("living-end", "已下播 · " + room.getNickname(), null);
+                            notificationUtil.livingEndHandle();
+                        } else {
+                            // 从未成功开播就退出，同样不属于下播；按监听通知发送
+                            notifyMonitorStop("monitor-stop-error", "监听异常退出");
+                        }
                     }
+                } catch (Throwable t) {
+                    log.error("直播监听结束通知异常：{}", ThrowableUtil.getAllCauseMessage(t), t);
+                } finally {
+                    exit();
                 }
-                exit();
             }
 
             @Override
@@ -970,36 +1003,63 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     }
 
     /**
-     * 组装开播/下播播报文案（保留原来的 markdown 结构：标题 + 直播间/播放地址 + 页脚）。
-     * 息知、邮件、钉钉、飞书、企微都能直接读这份文本。
+     * 组装开播/下播播报文案（保留 Markdown 结构：标题 + 直播间/播放地址 + 页脚）。
+     * 息知、邮件、钉钉、企微都能直接读这份文本。
      */
     public String buildLivingMarkdown(R room) {
-        String title = "**" + room.getNickname() + ", " + room.getPlatform().getName() + (room.isLiving() ? "开播了！ " + room.getTitle() : "下播了！") + "**\t\n";
-        String content = "";
-        if (room.isLiving()) {
-            content += "- 直播间地址: [点击进入直播间](" + room.getRoomUrl() + ")";
-            //B站请求头限制，无法在线播放
+        String nickname = room.getNickname() == null ? room.getId() : room.getNickname();
+        String platform = room.getPlatform() == null ? "" : room.getPlatform().getName();
+        boolean living = room.isLiving();
+        StringBuilder md = new StringBuilder();
+        md.append("**").append(living ? "🔴 开播通知" : "⚪ 下播通知")
+                .append(" · ").append(nickname).append("**\n\n");
+        md.append("**平台：** ").append(platform).append("  \n");
+        md.append("**直播间：** ").append(nickname);
+        if (room.getId() != null && !room.getId().trim().isEmpty()) {
+            md.append("（").append(room.getId()).append("）");
+        }
+        // 两个空格 + 换行是 Markdown 硬换行；单个 \n 是软换行，部分渲染器会把下一行并到同一段
+        md.append("  \n");
+        if (living) {
+            if (room.getTitle() != null && !room.getTitle().trim().isEmpty()) {
+                md.append("**标题：** ").append(room.getTitle().trim()).append("\n");
+            }
+            boolean hasEntry = room.getRoomUrl() != null && !room.getRoomUrl().trim().isEmpty();
+            Map.Entry<String, String> entry = null;
+            // B站请求头限制，无法在线播放
             if (room.getPlatform() != Room.Platform.Bili) {
-                Map.Entry<String, String> entry = room.getHighestStream();
-                if (entry != null) {
+                entry = room.getHighestStream();
+            }
+            if (hasEntry || entry != null) {
+                md.append("\n**观看入口**\n");
+                if (hasEntry) {
+                    md.append("- [进入直播间](").append(room.getRoomUrl().trim()).append(")\n");
+                }
+                if (entry != null && entry.getValue() != null) {
                     String qn = entry.getKey();
-                    String flvUrl = entry.getValue().startsWith("http:") ? entry.getValue().replace("http:", "https:") : entry.getValue();
+                    String flvUrl = entry.getValue().startsWith("http:")
+                            ? entry.getValue().replace("http:", "https:") : entry.getValue();
                     try {
                         String encode = EncryptUtil.enBase64Str(flvUrl);//使用Base64Encoder编码
                         String url = "https://zhangheng0805.github.io/FLVPlayer/?shared=" + encode;
-                        content += "\t\n- 播放地址: [" + qn + " 纯享版 点击在线观看 可截图和录制直播](" + url + ")";
+                        md.append("- [").append(qn).append(" 在线观看](").append(url).append(")\n");
                     } catch (Exception ignored) {
                     }
                 }
             }
+        } else {
+            md.append("**状态：** 本场直播已结束\n");
         }
-        String footer = "\t\n------\t\n"
-                + "\t\n **个人链接:**\t " +
-                "[微信公众号](" + Constant.WeChatOfficialAccount + ")" +
-                " / [Bilibili](https://space.bilibili.com/520318232)"
-                + " / [直播监控平台](https://zhangheng0805.github.io/LiveMonitoringRecordingPage/)"
-                + " / [程序源码](https://github.com/ZhangHeng0805/LiveMonitoringRecording)";
-        return title + content + footer;
+        md.append(buildNoticeFooter());
+        return md.toString();
+    }
+
+    private String buildNoticeFooter() {
+        return "\n\n---\n\n**个人链接：** "
+                + "[微信公众号](" + Constant.WeChatOfficialAccount + ") · "
+                + "[Bilibili](https://space.bilibili.com/520318232) · "
+                + "[直播监控平台](https://zhangheng0805.github.io/LiveMonitoringRecordingPage/) · "
+                + "[程序源码](https://github.com/ZhangHeng0805/LiveMonitoringRecording)";
     }
 
     /**
@@ -1035,17 +1095,26 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
     private String buildMonitorStopMarkdown(R target, String platform, String reason, String code) {
         String name = target.getNickname() == null ? target.getId() : target.getNickname();
-        StringBuilder sb = new StringBuilder();
-        sb.append("**").append(name).append(", ").append(platform).append(" ").append(reason).append("**\n\n");
-        if (target.getRoomUrl() != null && !target.getRoomUrl().isEmpty()) {
-            sb.append("- 直播间地址: [点击进入直播间](").append(target.getRoomUrl()).append(")\n");
+        String icon = "monitor-stop-manual".equals(code) ? "⏹️" : "⚠️";
+        StringBuilder md = new StringBuilder();
+        md.append("**").append(icon).append(" ").append(reason)
+                .append(" · ").append(name).append("**\n\n");
+        md.append("**平台：** ").append(platform).append("  \n");
+        md.append("**直播间：** ").append(name);
+        if (target.getId() != null && !target.getId().trim().isEmpty()) {
+            md.append("（").append(target.getId()).append("）");
         }
+        md.append("\n\n**说明：** ");
         if ("monitor-stop-manual".equals(code)) {
-            sb.append("- 说明: 本次为手动停止监听，不代表主播真实下播。");
+            md.append("本次为手动停止监听，不代表主播真实下播。\n");
         } else {
-            sb.append("- 说明: 监听线程未收到真实下播事件就退出了，请检查网络、平台状态或程序日志。");
+            md.append("监听线程未收到真实下播事件就退出了，请检查网络、平台状态或程序日志。\n");
         }
-        return sb.toString();
+        if (target.getRoomUrl() != null && !target.getRoomUrl().trim().isEmpty()) {
+            md.append("\n- [进入直播间](").append(target.getRoomUrl().trim()).append(")\n");
+        }
+        md.append(buildNoticeFooter());
+        return md.toString();
     }
 
     /**

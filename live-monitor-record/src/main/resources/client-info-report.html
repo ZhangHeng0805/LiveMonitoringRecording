@@ -809,6 +809,7 @@
                 <label class="chk"><input type="checkbox" id="autoRefresh" checked>每 30 秒自动刷新</label>
                 <button class="btn" id="btnFull">加载全量</button>
                 <button class="btn" id="btnRefresh">刷新</button>
+                <button class="btn" id="btnOperationLog">操作日志</button>
             </div>
         </div>
     </header>
@@ -1788,6 +1789,10 @@
         };
         syncFull();
         $('#btnRefresh').onclick = () => load({manual: true});
+        $('#btnOperationLog').onclick = () => {
+            const root = new URLSearchParams(location.search).get('root');
+            location.href = 'operation-log.html' + (root ? '?root=' + encodeURIComponent(root) : '');
+        };
         fullBtn.onclick = () => {
             limit = limit === 0 ? PAGE_LIMIT : 0;
             syncFull();

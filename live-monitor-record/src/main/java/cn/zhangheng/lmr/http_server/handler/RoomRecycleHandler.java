@@ -2,6 +2,7 @@ package cn.zhangheng.lmr.http_server.handler;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import cn.zhangheng.record.httpServer.annotation.OperationLog;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
 import cn.zhangheng.record.httpServer.router.AuthPolicy;
 import cn.zhangheng.record.httpServer.router.Endpoint;
@@ -61,6 +62,7 @@ public class RoomRecycleHandler extends AnnotationHandler {
     /**
      * 恢复房间：私密接口
      */
+    @OperationLog(value = "恢复回收站房间", module = "回收站")
     @Endpoint(value = "/recover", auth = AuthPolicy.PRIVATE)
     public void recoverRoom(RequestContext ctx) throws IOException {
         Message<Object> msg = ctx.message();
@@ -70,6 +72,7 @@ public class RoomRecycleHandler extends AnnotationHandler {
     /**
      * 彻底删除：私密接口
      */
+    @OperationLog(value = "彻底删除回收站房间", module = "回收站")
     @Endpoint(value = "/delete", auth = AuthPolicy.PRIVATE)
     public void deleteRoom(RequestContext ctx) {
         Message<Object> msg = ctx.message();
