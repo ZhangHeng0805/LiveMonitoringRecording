@@ -765,6 +765,565 @@
             background: rgba(0, 0, 0, .05);
         }
 
+        /* ---------- 房间健康状态条 ---------- */
+        .lml-health {
+            display: flex;
+            align-items: center;
+            gap: .45rem;
+            width: 100%;
+            padding: .38rem .9rem;
+            font-family: inherit;
+            font-size: .7rem;
+            text-align: left;
+            color: var(--lml-text-2);
+            background: #fafbfc;
+            border: 0;
+            border-bottom: 1px solid var(--lml-line);
+            cursor: pointer;
+            transition: background .15s ease;
+        }
+
+        .lml-health:hover {
+            background: #f4f6ff;
+        }
+
+        .lml-health.is-unknown {
+            color: var(--lml-text-3);
+        }
+
+        .lml-health.is-ok {
+            color: #15803d;
+            background: rgba(22, 163, 74, .05);
+            border-bottom-color: #e6f4ec;
+        }
+
+        .lml-health.is-ok:hover {
+            background: rgba(22, 163, 74, .1);
+        }
+
+        .lml-health.is-warn {
+            color: #b45309;
+            background: rgba(217, 119, 6, .07);
+            border-bottom-color: #f6e7cf;
+        }
+
+        .lml-health.is-warn:hover {
+            background: rgba(217, 119, 6, .13);
+        }
+
+        .lml-health.is-error {
+            color: #b42318;
+            background: rgba(220, 38, 38, .07);
+            border-bottom-color: #f7ddda;
+        }
+
+        .lml-health.is-error:hover {
+            background: rgba(220, 38, 38, .13);
+        }
+
+        .lml-health-main {
+            display: inline-flex;
+            align-items: center;
+            gap: .28rem;
+            flex: none;
+            font-weight: 600;
+        }
+
+        .lml-health-main i {
+            font-size: .76rem;
+        }
+
+        .lml-health.is-error .lml-health-main i {
+            animation: lml-blink 1.2s ease-in-out infinite;
+        }
+
+        .lml-health-pills {
+            display: flex;
+            align-items: center;
+            gap: .22rem;
+            flex: 1 1 auto;
+            min-width: 0;
+            flex-wrap: wrap;
+        }
+
+        .lml-health-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: .06rem .34rem;
+            font-size: .64rem;
+            font-weight: 600;
+            line-height: 1.5;
+            color: var(--lml-text-2);
+            background: rgba(255, 255, 255, .8);
+            border: 1px solid rgba(24, 30, 48, .06);
+            border-radius: .25rem;
+            white-space: nowrap;
+        }
+
+        .lml-health-pill.is-ok {
+            color: #15803d;
+            background: rgba(22, 163, 74, .1);
+            border-color: rgba(22, 163, 74, .16);
+        }
+
+        .lml-health-pill.is-warn {
+            color: #b45309;
+            background: rgba(217, 119, 6, .12);
+            border-color: rgba(217, 119, 6, .2);
+        }
+
+        .lml-health-pill.is-error {
+            color: #b42318;
+            background: rgba(220, 38, 38, .12);
+            border-color: rgba(220, 38, 38, .2);
+        }
+
+        .lml-health-pill.is-off {
+            color: var(--lml-text-3);
+            background: #f2f3f7;
+            border-color: #e9ebf1;
+        }
+
+        .lml-health > .fa-angle-right {
+            flex: none;
+            font-size: .82rem;
+            opacity: .5;
+            transition: transform .15s ease;
+        }
+
+        .lml-health:hover > .fa-angle-right {
+            transform: translateX(2px);
+        }
+
+        /* 分区标题：标题后紧跟健康状态入口，房间计数靠右 */
+        .lml-section-head > .lml-section-count {
+            margin-left: auto;
+        }
+
+        .lml-health-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: .28rem;
+            flex: none;
+            padding: .14rem .5rem .14rem .46rem;
+            font-family: inherit;
+            font-size: .68rem;
+            font-weight: 600;
+            line-height: 1.5;
+            border: 0;
+            border-radius: 999px;
+            background: #f1f2f6;
+            color: var(--lml-text-3);
+            cursor: pointer;
+            transition: filter .15s ease, background-color .15s ease;
+        }
+
+        .lml-health-chip .fa-heartbeat {
+            font-size: .7rem;
+        }
+
+        .lml-health-chip .fa-angle-right {
+            font-size: .62rem;
+            opacity: .55;
+            transition: transform .15s ease;
+        }
+
+        .lml-health-chip:hover {
+            filter: brightness(.97);
+        }
+
+        .lml-health-chip:hover .fa-angle-right {
+            transform: translateX(1px);
+        }
+
+        .lml-health-chip:focus-visible {
+            outline: 2px solid rgba(99, 102, 241, .35);
+            outline-offset: 2px;
+        }
+
+        .lml-health-chip.is-ok {
+            color: #15803d;
+            background: rgba(22, 163, 74, .1);
+        }
+
+        .lml-health-chip.is-warn {
+            color: #b45309;
+            background: rgba(217, 119, 6, .12);
+        }
+
+        .lml-health-chip.is-error {
+            color: #b42318;
+            background: rgba(220, 38, 38, .12);
+        }
+
+        .lml-health-chip.is-off,
+        .lml-health-chip.is-unknown {
+            color: var(--lml-text-3);
+            background: #f1f2f6;
+        }
+
+        /* ---------- 健康详情弹窗 ---------- */
+        .lml-hd-summary {
+            display: flex;
+            align-items: center;
+            gap: .7rem;
+            padding: .75rem .85rem;
+            border: 1px solid var(--lml-line);
+            border-radius: .7rem;
+            background: #fafbfc;
+        }
+
+        .lml-hd-summary.is-ok {
+            background: rgba(22, 163, 74, .06);
+            border-color: rgba(22, 163, 74, .2);
+        }
+
+        .lml-hd-summary.is-warn {
+            background: rgba(217, 119, 6, .07);
+            border-color: rgba(217, 119, 6, .24);
+        }
+
+        .lml-hd-summary.is-error {
+            background: rgba(220, 38, 38, .06);
+            border-color: rgba(220, 38, 38, .24);
+        }
+
+        .lml-hd-icon {
+            flex: none;
+            width: 2.4rem;
+            height: 2.4rem;
+            display: grid;
+            place-items: center;
+            border-radius: .65rem;
+            font-size: 1rem;
+            color: var(--lml-text-2);
+            background: #f1f2f6;
+        }
+
+        .lml-hd-summary.is-ok .lml-hd-icon {
+            color: #15803d;
+            background: rgba(22, 163, 74, .14);
+        }
+
+        .lml-hd-summary.is-warn .lml-hd-icon {
+            color: #b45309;
+            background: rgba(217, 119, 6, .16);
+        }
+
+        .lml-hd-summary.is-error .lml-hd-icon {
+            color: #b42318;
+            background: rgba(220, 38, 38, .16);
+        }
+
+        .lml-hd-main {
+            min-width: 0;
+        }
+
+        .lml-hd-title {
+            margin: 0;
+            font-size: .92rem;
+            font-weight: 700;
+            color: var(--lml-text);
+        }
+
+        .lml-hd-sub {
+            margin: .15rem 0 0;
+            font-size: .72rem;
+            color: var(--lml-text-3);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .lml-hd-updated {
+            flex: none;
+            margin-left: auto;
+            font-size: .66rem;
+            color: var(--lml-text-3);
+            white-space: nowrap;
+        }
+
+        .lml-hd-checks {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: .6rem;
+            margin-top: .7rem;
+        }
+
+        .lml-hd-check {
+            padding: .65rem .7rem;
+            background: #fff;
+            border: 1px solid var(--lml-line);
+            border-radius: .6rem;
+        }
+
+        /* 刷新检查字段最多：整行展示并排在最前，其余两项并排 */
+        .lml-hd-check.is-wide {
+            grid-column: 1 / -1;
+            order: -1;
+        }
+
+        .lml-hd-check.is-wide .lml-hd-kv {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+
+        .lml-hd-check header {
+            display: flex;
+            align-items: center;
+            gap: .35rem;
+            font-size: .78rem;
+            font-weight: 700;
+            color: var(--lml-text);
+        }
+
+        .lml-hd-check header .fa {
+            color: #b6bcc9;
+            font-size: .8rem;
+        }
+
+        .lml-hd-check.is-ok header .fa {
+            color: #16a34a;
+        }
+
+        .lml-hd-check.is-warn header .fa {
+            color: #d97706;
+        }
+
+        .lml-hd-check.is-error header .fa {
+            color: #dc2626;
+        }
+
+        .lml-hd-check-state {
+            margin-left: auto;
+            padding: .06rem .34rem;
+            font-size: .64rem;
+            font-weight: 700;
+            border-radius: .3rem;
+            color: var(--lml-text-3);
+            background: #f1f2f6;
+        }
+
+        .lml-hd-check.is-ok .lml-hd-check-state {
+            color: #15803d;
+            background: rgba(22, 163, 74, .12);
+        }
+
+        .lml-hd-check.is-warn .lml-hd-check-state {
+            color: #b45309;
+            background: rgba(217, 119, 6, .14);
+        }
+
+        .lml-hd-check.is-error .lml-hd-check-state {
+            color: #b42318;
+            background: rgba(220, 38, 38, .14);
+        }
+
+        .lml-hd-kv {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: .32rem .7rem;
+            margin: .5rem 0 0;
+            font-size: .7rem;
+        }
+
+        .lml-hd-kv div {
+            display: flex;
+            justify-content: space-between;
+            gap: .4rem;
+            min-width: 0;
+        }
+
+        .lml-hd-kv dt {
+            flex: none;
+            color: var(--lml-text-3);
+        }
+
+        .lml-hd-kv dd {
+            margin: 0;
+            min-width: 0;
+            font-weight: 600;
+            line-height: 1.45;
+            color: var(--lml-text);
+            text-align: right;
+            overflow-wrap: anywhere;
+        }
+
+        .lml-hd-reason {
+            margin: .5rem 0 0;
+            padding: .4rem .5rem;
+            font-size: .68rem;
+            line-height: 1.55;
+            color: #b45309;
+            background: rgba(217, 119, 6, .08);
+            border-radius: .35rem;
+            word-break: break-word;
+        }
+
+        .lml-hd-reason.is-error {
+            color: #b42318;
+            background: rgba(220, 38, 38, .07);
+        }
+
+        .lml-hd-reason .fa {
+            margin-right: .25rem;
+        }
+
+        .lml-hd-foot {
+            margin: .75rem 0 0;
+            font-size: .66rem;
+            line-height: 1.65;
+            color: var(--lml-text-3);
+        }
+
+        /* ---------- 健康总览弹窗 ---------- */
+        .lml-ho-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: .6rem;
+            margin-bottom: .55rem;
+        }
+
+        .lml-ho-headline {
+            font-size: .8rem;
+            font-weight: 700;
+            color: var(--lml-text);
+        }
+
+        .lml-ho-headline .is-ok {
+            color: #15803d;
+        }
+
+        .lml-ho-headline .is-warn {
+            color: #b45309;
+        }
+
+        .lml-ho-headline .is-error {
+            color: #b42318;
+        }
+
+        .lml-ho-time {
+            font-size: .66rem;
+            color: var(--lml-text-3);
+            white-space: nowrap;
+        }
+
+        .lml-ho-list {
+            display: flex;
+            flex-direction: column;
+            gap: .4rem;
+        }
+
+        .lml-ho-row {
+            display: flex;
+            align-items: center;
+            gap: .5rem;
+            width: 100%;
+            padding: .48rem .6rem;
+            font-family: inherit;
+            text-align: left;
+            background: #fff;
+            border: 1px solid var(--lml-line);
+            border-radius: .5rem;
+            cursor: pointer;
+            transition: border-color .15s ease, background .15s ease;
+        }
+
+        .lml-ho-row:hover {
+            border-color: rgba(99, 102, 241, .35);
+            background: #fbfbff;
+        }
+
+        .lml-ho-row.is-warn {
+            border-color: rgba(217, 119, 6, .22);
+        }
+
+        .lml-ho-row.is-error {
+            border-color: rgba(220, 38, 38, .22);
+        }
+
+        .lml-ho-dot {
+            flex: none;
+            width: .42rem;
+            height: .42rem;
+            border-radius: 50%;
+            background: #cfd4de;
+        }
+
+        .lml-ho-row.is-ok .lml-ho-dot {
+            background: #16a34a;
+            box-shadow: 0 0 0 3px rgba(22, 163, 74, .12);
+        }
+
+        .lml-ho-row.is-warn .lml-ho-dot {
+            background: #d97706;
+            box-shadow: 0 0 0 3px rgba(217, 119, 6, .14);
+        }
+
+        .lml-ho-row.is-error .lml-ho-dot {
+            background: #dc2626;
+            box-shadow: 0 0 0 3px rgba(220, 38, 38, .14);
+            animation: lml-blink 1.2s ease-in-out infinite;
+        }
+
+        .lml-ho-main {
+            display: flex;
+            flex-direction: column;
+            gap: .1rem;
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .lml-ho-name {
+            font-size: .76rem;
+            font-weight: 600;
+            color: var(--lml-text);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .lml-ho-sub {
+            font-size: .66rem;
+            color: var(--lml-text-3);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .lml-ho-row.is-warn .lml-ho-sub {
+            color: #b45309;
+        }
+
+        .lml-ho-row.is-error .lml-ho-sub {
+            color: #b42318;
+        }
+
+        .lml-ho-pills {
+            display: flex;
+            align-items: center;
+            gap: .2rem;
+            flex: none;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+
+        .lml-ho-row > .fa-angle-right {
+            flex: none;
+            font-size: .8rem;
+            color: #c3c9d4;
+        }
+
+        .lml-ho-empty {
+            padding: 1.6rem 1rem;
+            text-align: center;
+            font-size: .76rem;
+            color: var(--lml-text-3);
+            background: #fff;
+            border: 1px dashed #e2e5ee;
+            border-radius: .6rem;
+        }
+
         .lml-card-body {
             padding: .8rem .9rem .9rem;
         }
@@ -986,70 +1545,130 @@
             flex: none;
         }
 
-        /* 操作按钮 */
+        /* 操作按钮：与上方信息用一条极浅分隔线隔开，全部统一高度、圆角和字号 */
         .lml-actions {
             display: flex;
             flex-wrap: wrap;
+            align-items: center;
             gap: .4rem;
+            margin-top: .15rem;
+            padding-top: .75rem;
+            border-top: 1px solid #f2f3f7;
         }
 
         .lml-act {
             display: inline-flex;
             align-items: center;
-            gap: .3rem;
-            height: 1.95rem;
-            padding: 0 .6rem;
+            justify-content: center;
+            gap: .32rem;
+            height: 2rem;
+            padding: 0 .68rem;
             font-family: inherit;
-            font-size: .73rem;
-            font-weight: 600;
+            font-size: .72rem;
+            font-weight: 500;
+            line-height: 1;
+            white-space: nowrap;
             color: var(--lml-text-2);
-            background: #fff;
-            border: 1px solid var(--lml-line);
-            border-radius: .45rem;
+            background: #f7f8fa;
+            border: 1px solid transparent;
+            border-radius: .5rem;
             cursor: pointer;
             text-decoration: none;
             transition: background .15s ease, border-color .15s ease, color .15s ease;
         }
 
         .lml-act:hover {
-            border-color: #dfe2ea;
-            background: #fbfbfd;
+            color: #1f2430;
+            border-color: transparent;
+            background: #f4f5f9;
+        }
+
+        .lml-act:focus-visible {
+            outline: 2px solid rgba(99, 102, 241, .35);
+            outline-offset: 2px;
+        }
+
+        .lml-act:disabled {
+            opacity: .5;
+            cursor: not-allowed;
         }
 
         .lml-act.is-primary {
             color: #fff;
             background: var(--lml-primary);
             border-color: var(--lml-primary);
+            font-weight: 600;
+            box-shadow: 0 1px 2px rgba(99, 102, 241, .2);
         }
 
         .lml-act.is-primary:hover {
+            color: #fff;
             background: #5457e6;
             border-color: #5457e6;
         }
 
         .lml-act .fa {
-            font-size: .76rem;
+            font-size: .8rem;
+            color: #98a0ae;
+            transition: color .15s ease;
         }
 
-        .lml-act .is-danger {
-            color: var(--lml-danger);
+        .lml-act:hover .fa {
+            color: #6b7280;
         }
 
-        .lml-act .is-warn {
-            color: var(--lml-warn);
+        .lml-act.is-primary .fa,
+        .lml-act.is-primary:hover .fa {
+            color: #fff;
         }
 
-        .lml-act .is-ok {
-            color: var(--lml-ok);
-        }
-
+        /* 文件夹图标不再用高饱和黄，改跟按钮的中性色走 */
         .lml-act .is-folder {
-            color: #eab308;
+            color: inherit;
+        }
+
+        /* 二态按钮：白底 + 语义色文字与图标，边框保持和普通按钮一致，整行不会红绿相间 */
+        .lml-act.is-on {
+            color: #15803d;
+        }
+
+        .lml-act.is-on .fa {
+            color: #16a34a;
+        }
+
+        .lml-act.is-on:hover {
+            background: rgba(22, 163, 74, .08);
+            border-color: rgba(22, 163, 74, .42);
+        }
+
+        .lml-act.is-on:hover .fa {
+            color: #16a34a;
+        }
+
+        .lml-act.is-off,
+        .lml-act.is-danger {
+            color: #b42318;
+        }
+
+        .lml-act.is-off .fa,
+        .lml-act.is-danger .fa {
+            color: #dc2626;
+        }
+
+        .lml-act.is-off:hover,
+        .lml-act.is-danger:hover {
+            background: rgba(220, 38, 38, .07);
+            border-color: rgba(220, 38, 38, .4);
+        }
+
+        .lml-act.is-off:hover .fa,
+        .lml-act.is-danger:hover .fa {
+            color: #dc2626;
         }
 
         /* 图标按钮（已被带文字的低频操作按钮取代，保留样式兼容旧模板） */
         .lml-act.is-icon {
-            width: 1.95rem;
+            width: 2rem;
             padding: 0;
             justify-content: center;
             color: var(--lml-text-3);
@@ -1071,41 +1690,6 @@
             background: #f2fbf5;
         }
 
-        /* 危险操作（删除、停止监控）：和左侧按钮同样的胶囊样式，只换配色 */
-        .lml-act.is-danger {
-            color: #b42318;
-            background: rgba(220, 38, 38, .06);
-            border-color: rgba(220, 38, 38, .26);
-        }
-
-        .lml-act.is-danger:hover {
-            background: rgba(220, 38, 38, .12);
-            border-color: rgba(220, 38, 38, .4);
-        }
-
-        /* 录制/监控这类二态按钮：开态绿、关态红 */
-        .lml-act.is-on {
-            color: #15803d;
-            background: rgba(22, 163, 74, .08);
-            border-color: rgba(22, 163, 74, .3);
-        }
-
-        .lml-act.is-on:hover {
-            background: rgba(22, 163, 74, .14);
-            border-color: rgba(22, 163, 74, .45);
-        }
-
-        .lml-act.is-off {
-            color: #b42318;
-            background: rgba(220, 38, 38, .06);
-            border-color: rgba(220, 38, 38, .26);
-        }
-
-        .lml-act.is-off:hover {
-            background: rgba(220, 38, 38, .12);
-            border-color: rgba(220, 38, 38, .4);
-        }
-
         .lml-actions-spacer {
             flex: 1 1 auto;
         }
@@ -1121,8 +1705,8 @@
         }
 
         .lml-more-toggle .lml-more-caret {
-            font-size: .68rem;
-            color: var(--lml-text-3);
+            font-size: .62rem;
+            color: #b3b9c6;
             transition: transform .18s ease;
         }
 
@@ -1225,7 +1809,7 @@
             color: var(--lml-danger);
         }
 
-        /* 纯享播放（hover 下拉） */
+        /* 纯享播放（hover 下拉）：和普通次级按钮同一套外观，不再和主按钮抢视觉 */
         .lml-drop {
             position: relative;
             display: inline-block;
@@ -1235,16 +1819,32 @@
             display: inline-flex;
             align-items: center;
             gap: .3rem;
-            height: 1.95rem;
+            height: 2rem;
             padding: 0 .6rem;
             font-family: inherit;
-            font-size: .73rem;
-            font-weight: 600;
-            color: #fff;
-            background: var(--lml-primary);
-            border: 1px solid var(--lml-primary);
-            border-radius: .45rem;
+            font-size: .72rem;
+            font-weight: 500;
+            line-height: 1;
+            white-space: nowrap;
+            color: var(--lml-text-2);
+            background: #f7f8fa;
+            border: 1px solid transparent;
+            border-radius: .5rem;
             cursor: pointer;
+            transition: background .15s ease, border-color .15s ease, color .15s ease;
+        }
+
+        .lml-drop-toggle .fa {
+            font-size: .6rem;
+            color: #a9b0bd;
+            transition: color .15s ease;
+        }
+
+        .lml-drop:hover .lml-drop-toggle,
+        .lml-drop:focus-within .lml-drop-toggle {
+            color: #1f2430;
+            border-color: transparent;
+            background: #f4f5f9;
         }
 
         .lml-drop-menu {
@@ -1572,8 +2172,19 @@
                 justify-content: center;
             }
 
+            /* 两个工具按钮并排，各占一半 */
+            .lml-toolbar-actions .lml-btn {
+                flex: 1 1 calc(50% - .25rem);
+            }
+
             .lml-toolbar-actions {
                 width: 100%;
+            }
+
+            /* 分区标题右侧的健康入口：字号收一点，避免和房间计数挤在一行放不下 */
+            .lml-health-chip {
+                font-size: .64rem;
+                padding: .1rem .42rem .1rem .38rem;
             }
 
             .lml-search {
@@ -1634,6 +2245,12 @@
                 justify-content: center;
             }
 
+            /* 触屏没有 hover，给一层浅底提示可点 */
+            .lml-act,
+            .lml-drop-toggle {
+                background: #f7f8fa;
+            }
+
             /* 纯享播放是下拉容器，也按半宽栅格对齐，否则窄成一截 */
             .lml-drop {
                 flex: 1 1 calc(50% - .2rem);
@@ -1683,6 +2300,38 @@
                 padding: .7rem .75rem .8rem;
             }
 
+            /* 健康状态条：窄屏允许换行，徽标始终可见 */
+            .lml-health {
+                padding: .35rem .75rem;
+                flex-wrap: wrap;
+            }
+
+            .lml-health-pills {
+                flex-basis: 100%;
+            }
+
+            .lml-health > .fa-angle-right {
+                display: none;
+            }
+
+            /* 健康详情：检查卡片改单列，行内放不下时让徽标换到下一行 */
+            .lml-hd-checks {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .lml-hd-check.is-wide .lml-hd-kv {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .lml-ho-row {
+                flex-wrap: wrap;
+            }
+
+            .lml-ho-pills {
+                flex-basis: 100%;
+                justify-content: flex-start;
+            }
+
             .lml-chips {
                 width: 100%;
             }
@@ -1698,9 +2347,9 @@
     <link rel="stylesheet" href="css/codemirror.css">
     <script src="js/mainURL.js"></script>
     <script src="js/ui.js?v=3.7.5"></script>
-    <script src="js/util.js?v=3.7.26"></script>
-    <script src="js/index.js?v=3.7.30"></script>
-    <script src="js/RoomAction.js?v=3.7.27"></script>
+    <script src="js/util.js?v=3.7.32"></script>
+    <script src="js/index.js?v=3.7.31"></script>
+    <script src="js/RoomAction.js?v=3.7.32"></script>
     <script src="js/DouYinModel.js"></script>
     <script src="js/BiliBiliModel.js?v=3.7.28"></script>
     <script src="js/FileResourceSelect.js?v=3.7.30"></script>
@@ -1807,6 +2456,12 @@
                 <h2 class="lml-section-title">
                     <span class="lml-dot is-live"></span>直播房间
                 </h2>
+                <button type="button" class="lml-health-chip is-unknown" id="health-chip"
+                        data-health-act="overview"
+                        title="查看各房间的录制、弹幕连接与监听刷新健康状态">
+                    <i class="fa fa-heartbeat"></i><span id="health-summary">检查中</span>
+                    <i class="fa fa-angle-right"></i>
+                </button>
                 <span class="lml-section-count" id="living-count">0 个房间</span>
             </div>
             <div class="lml-grid" id="living-rooms-container"></div>
@@ -2089,10 +2744,16 @@
                                 onClick: function () {
                                     closeModal();
                                     sessionExpiredShown = false;
-                                    clearApiToken();
+                                    clearToken(TOKEN_KIND.SECRET);
                                     if (typeof window.promptActionKey === "function") {
                                         window.promptActionKey().then(function (key) {
-                                            if (key) fetchData(true);
+                                            if (!key) return;
+                                            // 用刚输入的秘钥强制换一次令牌，避免“输入了却还用旧令牌/再弹一次”
+                                            ensureSecretToken(true, key).then(function () {
+                                                fetchData(true);
+                                            }).catch(function (e) {
+                                                notifyDialog((e && e.message) || "操作秘钥错误", {title: "验证失败", tone: "danger"});
+                                            });
                                         });
                                     }
                                 },
@@ -2117,6 +2778,8 @@
             }
 
             updateUI(data);
+            // 房间数据到位后顺带刷新健康状态（静默，失败不影响列表）
+            refreshHealthStatus();
             showRefreshStatus("success");
         } catch (error) {
             // 区分不同类型的错误

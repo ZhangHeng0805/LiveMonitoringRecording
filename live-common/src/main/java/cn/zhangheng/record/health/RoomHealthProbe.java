@@ -4,10 +4,10 @@ package cn.zhangheng.record.health;
  * @author: ZhangHeng
  * @email: zhangheng_0805@163.com
  * @version: 1.0
- * @description: 录制健康探针。每个正在监听的房间注册一个，向检查器提供当前状态，
- * 并在判定录制停滞时由检查器回调「重启录制」。
+ * @description: 房间健康探针。每个正在监听的房间注册一个，向检查器提供当前状态（录制 + 弹幕连接），
+ * 并在判定录制停滞、弹幕连接假死时由检查器回调对应的自愈动作。
  */
-public interface RecordHealthProbe {
+public interface RoomHealthProbe {
 
     /** 唯一的房间键，重复注册会覆盖 */
     String key();
@@ -20,5 +20,12 @@ public interface RecordHealthProbe {
      * 不允许阻塞检查线程（一般自己起一个后台线程做）。
      */
     default void restartRecording() {
+    }
+
+    /**
+     * 自动重建弹幕连接：实现方负责按平台方式断线重连（B站/抖音重连 WebSocket，快手重新拉起轮询），
+     * 同样不允许阻塞检查线程。
+     */
+    default void restartDanmaku() {
     }
 }

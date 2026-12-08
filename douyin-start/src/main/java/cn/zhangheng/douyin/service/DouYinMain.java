@@ -1,10 +1,13 @@
 package cn.zhangheng.douyin.service;
 
+import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.record.service.MonitorMain;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.util.LogUtil;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import com.zhangheng.util.ThrowableUtil;
+
+import java.util.Objects;
 
 
 /**
@@ -18,6 +21,8 @@ public class DouYinMain extends MonitorMain<DouYinRoom, DouYinRoomMonitor> {
 
     public DouYinMain(Setting setting) {
         super(setting);
+        // 浏览器是否无头属于全局配置，在监听启动时统一应用，房间级配置不再携带
+        PlaywrightBrowserFactory.setHeadless(!Objects.equals(setting == null ? null : setting.getBrowserHeadless(), Boolean.FALSE));
     }
 
     @Override

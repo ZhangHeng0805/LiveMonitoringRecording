@@ -17,8 +17,7 @@ public class Main extends ApplicationMain<Room> {
     }
 
     @Override
-    protected MonitorMain getMonitorMain(Room room) {
-        Setting setting = room.getSetting();
+    protected MonitorMain getMonitorMain(Room room, Setting setting) {
         switch (room.getPlatform()) {
             case DouYin:
                 return new DouYinMain(setting);

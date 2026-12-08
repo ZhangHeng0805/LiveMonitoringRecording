@@ -6,6 +6,7 @@ import cn.hutool.json.JSONObject;
 import cn.zhangheng.common.util.TimeSleepUtil;
 import cn.zhangheng.kuaishou.bean.KuaiShouRoom;
 import cn.zhangheng.kuaishou.websocket.KuaiShouPlaywrightStatsService;
+import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.subtitle.AssGenerator;
 import cn.zhangheng.record.util.LogUtil;
 import com.zhangheng.util.TimeUtil;
@@ -46,6 +47,12 @@ public class KuaiShouSubtitleService {
     private JSONObject cursorMap = new JSONObject().set("1", 0).set("2", 0);
     private final Set<String> seenCommentIds = new HashSet<>();
     private boolean firstBatch = true;
+    /** 本场次是否应保持弹幕轮询：startSubtitle 成功后置真，stopSubtitle 后置假，供健康检查判断 */
+    private volatile boolean expected;
+    /** 本轮轮询的启动时间，0 表示还没启动过 */
+    private volatile long startedAtMs;
+    /** 最近一次成功拿到轮询响应的时间，0 表示还没成功过 */
+    private volatile long lastActiveMs;
 
     public KuaiShouSubtitleService(KuaiShouService service, KuaiShouRoom room) {
         this.service = service;
@@ -105,6 +112,9 @@ public class KuaiShouSubtitleService {
         cursorMap = new JSONObject().set("1", 0).set("2", 0);
         seenCommentIds.clear();
         running = true;
+        expected = true;
+        startedAtMs = System.currentTimeMillis();
+        lastActiveMs = 0L;
         Thread thread = new Thread(this::pollLoop, "kuaishou-recall-" + room.getId());
         thread.setDaemon(true);
         pollThread = thread;
@@ -124,6 +134,8 @@ public class KuaiShouSubtitleService {
                 }
                 JSONObject data = service.recall(cursorMap);
                 if (data != null) {
+                    // 只要拿到正常响应就算连接健康，静默直播间没有新弹幕也算
+                    lastActiveMs = System.currentTimeMillis();
                     JSONObject nextCursor = data.getJSONObject("feedTypeCursorMap");
                     if (nextCursor != null) {
                         cursorMap = nextCursor;
@@ -202,6 +214,7 @@ public class KuaiShouSubtitleService {
 
     public synchronized void stopSubtitle() {
         running = false;
+        expected = false;
         statsService.stop();
         Thread thread = pollThread;
         pollThread = null;
@@ -239,6 +252,48 @@ public class KuaiShouSubtitleService {
 
     public boolean isRunning() {
         return running;
+    }
+
+    /**
+     * 弹幕连接健康状态：快手是 recall 轮询，只要还能拿到正常响应就算「已连接」
+     */
+    public DanmakuHealthSnapshot health() {
+        DanmakuHealthSnapshot health = new DanmakuHealthSnapshot();
+        boolean active = running;
+        boolean connected = active && lastActiveMs > 0;
+        health.setEnabled(expected || active);
+        health.setRunning(active);
+        health.setConnected(connected);
+        health.setConnectedSinceMs(startedAtMs);
+        health.setLastActiveMs(lastActiveMs);
+        health.setState(describe(active, connected));
+        return health;
+    }
+
+    private String describe(boolean active, boolean connected) {
+        if (!expected && !active) {
+            return "未开启";
+        }
+        if (!active) {
+            return "轮询线程已停止";
+        }
+        if (!connected) {
+            return "轮询已启动，等待首次响应";
+        }
+        long silentSec = Math.max(0L, (System.currentTimeMillis() - lastActiveMs) / 1000);
+        return "轮询正常（最近 " + silentSec + " 秒内有响应）";
+    }
+
+    /**
+     * 弹幕假死后的自愈：轮询线程已退出且本场仍需要弹幕时重新拉起，
+     * 线程还在跑就不用重建（recall 本身每 3 秒重试，重建没有意义）。
+     */
+    public void restartConnection() {
+        if (!running && expected && room.isLiving()) {
+            startSubtitle(true);
+            return;
+        }
+        log.info("快手弹幕为轮询模式，健康检查不重建连接：{}", room.getNickname());
     }
 
     private void prepareLogs() {

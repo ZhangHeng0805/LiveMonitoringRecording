@@ -81,8 +81,8 @@ public abstract class Room {
     //直播间的地址
     protected String roomUrl;
 
-    @JmxAttribute(desc = "设置")
-    private volatile Setting setting;
+    @JmxAttribute(desc = "房间设置")
+    private volatile RoomSetting setting;
 
     @JmxAttribute(desc = "直播平台")
     //平台
@@ -107,7 +107,7 @@ public abstract class Room {
         return Collections.emptyMap();
     }
 
-    public void setSetting(Setting setting) {
+    public void setSetting(RoomSetting setting) {
         this.setting = setting;
         if (setting != null) {
             initSetting(setting);
@@ -137,11 +137,11 @@ public abstract class Room {
     }
 
     /**
-     * 初始化配置，设置Cookie
+     * 初始化房间配置，设置Cookie
      *
-     * @param setting
+     * @param setting 房间级配置
      */
-    public abstract void initSetting(Setting setting);
+    public abstract void initSetting(RoomSetting setting);
 
 
     /**
@@ -208,7 +208,7 @@ public abstract class Room {
      * 直播间当前设置的录制画质，没配置时按最高画质
      */
     public RecordQuality getRecordQuality() {
-        Setting setting = getSetting();
+        RoomSetting setting = getSetting();
         RecordQuality quality = setting == null ? null : setting.getRecordQuality();
         return quality == null ? RecordQuality.HIGH : quality;
     }

@@ -6,6 +6,7 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import cn.zhangheng.record.service.RoomService;
 import cn.zhangheng.kuaishou.bean.KuaiShouRoom;
@@ -97,7 +98,9 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
         long now = System.currentTimeMillis();
         if (now < frequentCooldownUntil) {
             // 快手已经提示请求频繁，冷却期内直接跳过网络请求；状态保持上一次结果
-            log.debug("快手请求冷却中，跳过本轮刷新，剩余 {} 秒", TimeUnit.MILLISECONDS.toSeconds(frequentCooldownUntil - now));
+            long remainSec = TimeUnit.MILLISECONDS.toSeconds(frequentCooldownUntil - now);
+            log.debug("快手请求冷却中，跳过本轮刷新，剩余 {} 秒", remainSec);
+            markRefreshFailure("快手接口提示请求频繁，处于风控冷却（剩余 " + remainSec + " 秒）");
             return false;
         }
         try {
@@ -136,6 +139,16 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
     @Override
     public boolean isOpenSubtitle() {
         return subtitleService.isRunning();
+    }
+
+    @Override
+    public DanmakuHealthSnapshot danmakuHealth() {
+        return subtitleService.health();
+    }
+
+    @Override
+    public void restartDanmakuConnection() {
+        subtitleService.restartConnection();
     }
 
     /** 优先使用房间配置的 Cookie；没有配置时使用全局缓存的游客 Cookie。 */

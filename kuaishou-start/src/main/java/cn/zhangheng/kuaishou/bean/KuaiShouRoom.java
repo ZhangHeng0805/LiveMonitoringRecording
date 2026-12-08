@@ -2,6 +2,7 @@ package cn.zhangheng.kuaishou.bean;
 
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.util.StatNumberUtil;
 import lombok.Getter;
@@ -38,8 +39,8 @@ public class KuaiShouRoom extends Room {
     }
 
     @Override
-    public void initSetting(Setting setting) {
-        String cookie = Setting.parseCookie(setting.getCookieKuaiShou());
+    public void initSetting(RoomSetting setting) {
+        String cookie = Setting.parseCookie(setting.getCookie());
         if (StrUtil.isNotBlank(cookie))
             setCookie(cookie);
     }

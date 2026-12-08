@@ -81,6 +81,28 @@ record.health.diskFreeGb=5
 record.health.errorLimit=3
 record.health.errorWindowSec=600
 
+# ============ 弹幕连接健康检查 ============
+#总开关
+danmaku.health.enabled=true
+#检查周期（秒）
+danmaku.health.intervalSec=60
+#开播并开启弹幕后超过该时长仍连不上即告警
+danmaku.health.startupTimeoutSec=120
+#已连接但该窗口内收不到任何数据（含心跳回复）即判定假死
+danmaku.health.stallWindowSec=600
+#异常/假死时自动重连（每场次最多 3 次、间隔 5 分钟；快手轮询只告警不重建）
+danmaku.health.autoReconnect=true
+
+# ============ 监听刷新健康检查 ============
+#每个监听周期都会刷新直播间数据，连续失败或长时间无一次成功即告警（附最近失败原因）
+refresh.health.enabled=true
+#检查周期（秒）
+refresh.health.intervalSec=60
+#连续刷新失败达到该次数即告警
+refresh.health.failureLimit=3
+#超过该时长没有一次刷新成功即告警（秒）
+refresh.health.stallTimeoutSec=180
+
 #是否转换录制的视频
 record.FlvToMp4=true
 #录制类型：JAVA-使用java编写的录制，FFMPEG-使用ffmpeg工具录制

@@ -7,6 +7,8 @@ import cn.zhangheng.browser.factory.MyBrowser;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.browser.util.BrowserUtil;
 import cn.zhangheng.common.setting.ConfigKit;
+import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.util.LogUtil;
 import cn.zhangheng.douyin.bean.DouYinRoomCounter;
@@ -22,6 +24,7 @@ import java.io.IOException;
 import java.util.Scanner;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -45,6 +48,8 @@ public class DouYinWebcast {
     private MessageListener messageListener;
     private SocketListener socketListener;
     private DouYinWebSocket socket;
+    /** 连接代次：健康检查重连时用来区分新旧弹幕线程，避免旧线程退出清掉新线程状态 */
+    private final AtomicInteger generation = new AtomicInteger();
 
 
     public DouYinWebcast(DouYinRoom room) {
@@ -68,7 +73,7 @@ public class DouYinWebcast {
             setting.setCookieDouYin(cookie);
         }
         DouYinRoom room = new DouYinRoom(id);
-        room.setSetting(setting);
+        room.setSetting(RoomSetting.from(setting, Room.Platform.DouYin));
         room.setCounter(new DouYinRoomCounter());
         DouYinWebcast webcast = new DouYinWebcast(room);
         webcast.setSocketListener(new SocketListener() {
@@ -162,6 +167,8 @@ public class DouYinWebcast {
     }
 
     public void start() {
+        // 每次 start 换一代：旧线程退出时不能把新线程的运行标记清掉（健康检查重连会用到）
+        final int generation = this.generation.incrementAndGet();
         isRunning = true;
         this.webcastThread = new Thread(() -> {
             try {
@@ -186,8 +193,10 @@ public class DouYinWebcast {
                 }
             } finally {
                 log.debug("直播弹幕结束！");
-                room.setSubtitleRunning(false);
-                isRunning = false;
+                if (this.generation.get() == generation) {
+                    room.setSubtitleRunning(false);
+                    isRunning = false;
+                }
             }
         });
         webcastThread.setName(room.getNickname() + "[" + room.getId() + "]" + "弹幕监听");
@@ -205,11 +214,52 @@ public class DouYinWebcast {
     }
 
     public void stop() {
+        // 作废当前这一代，旧线程退出时不再改动运行标记
+        generation.incrementAndGet();
         isRunning = false;
-        if (socket != null) {
-            socket.close();
+        room.setSubtitleRunning(false);
+        DouYinWebSocket s = socket;
+        if (s != null) {
+            s.close();
         }
-        webcastThread.interrupt();
+        Thread thread = webcastThread;
+        webcastThread = null;
+        if (thread != null) {
+            thread.interrupt();
+        }
+    }
+
+    /**
+     * 弹幕连接是否可用（供健康检查）
+     */
+    public boolean isConnected() {
+        DouYinWebSocket s = socket;
+        return s != null && s.isConnected();
+    }
+
+    public long getConnectedSinceMs() {
+        DouYinWebSocket s = socket;
+        return s == null ? 0L : s.getConnectedSinceMs();
+    }
+
+    public long getLastMessageMs() {
+        DouYinWebSocket s = socket;
+        return s == null ? 0L : s.getLastMessageMs();
+    }
+
+    /**
+     * 连接假死/断线后重建弹幕连接：停掉旧线程与 socket，再按原流程重新抓 wss 并连接。
+     * 不销毁弹幕日志，避免一次重连把本场日志切成两段。
+     */
+    public void forceReconnect() {
+        if (!isRunning) {
+            return;
+        }
+        log.warn("抖音弹幕连接疑似假死，重建弹幕连接：{}", room.getNickname());
+        stop();
+        if (room.isLiving()) {
+            start();
+        }
     }
 
     public static WebSocketModel getWss(DouYinRoom room) {

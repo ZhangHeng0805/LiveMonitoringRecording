@@ -10,6 +10,7 @@ import cn.zhangheng.record.activation.TrialState;
 import cn.zhangheng.record.activation.TrialWatcher;
 import cn.zhangheng.record.bean.Constant;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.util.TrayIconUtil;
 import com.zhangheng.util.ThrowableUtil;
@@ -159,7 +160,7 @@ public abstract class ApplicationMain<R extends Room> {
         listen(room, setting, isRecord);
     }
 
-    protected abstract MonitorMain<R, ?> getMonitorMain(R room);
+    protected abstract MonitorMain<R, ?> getMonitorMain(R room, Setting setting);
 
     protected abstract R getRoom(Room.Platform platform, String id);
 
@@ -193,15 +194,15 @@ public abstract class ApplicationMain<R extends Room> {
                     }
                 }
                 room.reset();//重置直播间
-                room.setSetting(setting);
-                monitorMain = getMonitorMain(room);
+                // 房间只持有裁剪后的房间级配置，完整全局配置留给 MonitorMain（告警、健康检查要用）
+                room.setSetting(RoomSetting.from(setting, room.getPlatform()));
+                monitorMain = getMonitorMain(room, setting);
                 monitorMain.start(room, isRecord);
                 // 以本次监听实际使用的 setting 为准，避免 room.setting 被其他路径替换后
                 // 把“关闭循环监听”误判成开启；forceStop 后绝不再进入下一轮
-                Setting activeSetting = setting != null ? setting : room.getSetting();
-                isLoop = !monitorMain.getIsForceStop() && activeSetting != null && activeSetting.isLoop();
+                isLoop = !monitorMain.getIsForceStop() && setting != null && setting.isLoop();
                 log.debug("直播监听本轮结束：forceStop={}, isLoop={}", monitorMain.getIsForceStop(),
-                        activeSetting != null && activeSetting.isLoop());
+                        setting != null && setting.isLoop());
             } while (isLoop);
         } finally {
             iconUtil.shutdown();

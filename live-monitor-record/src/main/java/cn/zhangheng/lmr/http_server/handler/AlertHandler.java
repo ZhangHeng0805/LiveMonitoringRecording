@@ -7,7 +7,7 @@ import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.lmr.http_server.util.AuthResolvers;
 import cn.zhangheng.record.alert.AlertService;
 import cn.zhangheng.record.bean.Setting;
-import cn.zhangheng.record.health.RecordHealthMonitor;
+import cn.zhangheng.record.health.RoomHealthMonitor;
 import cn.zhangheng.record.httpServer.annotation.OperationLog;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
 import cn.zhangheng.record.httpServer.router.AuthPolicy;
@@ -24,7 +24,7 @@ import java.util.Map;
  * @author: ZhangHeng
  * @email: zhangheng_0805@163.com
  * @version: 1.0
- * @description: 告警接口：查看各渠道配置与录制健康检查状态、发一条测试告警验证连通性。
+ * @description: 告警接口：查看各渠道配置、录制与弹幕连接健康检查状态，发一条测试告警验证连通性。
  * 状态查询走普通令牌（页面展示），测试发送走私密令牌（会真的往外部渠道推消息，不能公开）。
  */
 public class AlertHandler extends AnnotationHandler {
@@ -44,7 +44,13 @@ public class AlertHandler extends AnnotationHandler {
         Map<String, Object> data = new LinkedHashMap<>(service.status());
         data.put("healthEnabled", setting.isRecordHealthEnabled());
         data.put("healthIntervalSec", setting.getRecordHealthIntervalSec());
-        data.put("healthRooms", RecordHealthMonitor.get().describe());
+        data.put("danmakuHealthEnabled", setting.isDanmakuHealthEnabled());
+        data.put("danmakuHealthIntervalSec", setting.getDanmakuHealthIntervalSec());
+        data.put("refreshHealthEnabled", setting.isRefreshHealthEnabled());
+        data.put("refreshHealthIntervalSec", setting.getRefreshHealthIntervalSec());
+        data.put("refreshHealthFailureLimit", setting.getRefreshHealthFailureLimit());
+        data.put("refreshHealthStallTimeoutSec", setting.getRefreshHealthStallTimeoutSec());
+        data.put("healthRooms", RoomHealthMonitor.get().describe());
         msg.setData(data);
         msg.setMessage("告警状态获取成功");
     }

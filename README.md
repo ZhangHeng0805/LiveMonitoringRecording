@@ -34,6 +34,8 @@
 | 开播 / 下播通知（息知、微信客户端） | ✔ | ✔ | ✔ |
 | 多渠道录制告警（钉钉 / 飞书 / 企微 / Bark / Webhook / 邮件） | ✔ | ✔ | ✔ |
 | 录制健康检查（启动超时 / 体积停滞 / 反复异常 / 磁盘不足） | ✔ | ✔ | ✔ |
+| 弹幕连接健康检查（连不上 / 长时间无数据自动重连） | ✔ | ✔ | ✔ |
+| 监听刷新健康检查（连续失败 / 长时间无成功，告警附失败原因） | ✔ | ✔ | ✔ |
 | 场次历史、在线人数与观众留存曲线 | ✔ | ✔ | ✔ |
 | 弹幕实时采集与本地持久化 | ✔ | — | — |
 | ASS / SRT 字幕自动生成 | ✔ | — | — |
@@ -432,6 +434,17 @@ record.health.autoRestart=true
 record.health.diskFreeGb=5
 record.health.errorLimit=3
 record.health.errorWindowSec=600
+# ===== 弹幕连接健康检查 =====
+danmaku.health.enabled=true
+danmaku.health.intervalSec=60
+danmaku.health.startupTimeoutSec=120
+danmaku.health.stallWindowSec=600
+danmaku.health.autoReconnect=true
+# ===== 监听刷新健康检查 =====
+refresh.health.enabled=true
+refresh.health.intervalSec=60
+refresh.health.failureLimit=3
+refresh.health.stallTimeoutSec=180
 # 模板未包含、代码仍支持的可选项，需要时手动添加
 #monitor.maxMonitorThreads=10
 #server.api.expireSec=7200
@@ -479,6 +492,15 @@ record.health.errorWindowSec=600
 | `record.health.autoRestart` | — | true | 停滞时是否自动重启录制；每场最多 3 次、间隔 5 分钟 |
 | `record.health.diskFreeGb` | — | 5 | 录制盘剩余空间告警阈值（GB），低于 1GB 自动升级为 ERROR |
 | `record.health.errorLimit` / `record.health.errorWindowSec` | — | 3 / 600 | 统计窗口内录制异常达到该次数即判定「反复异常」并告警 |
+| `danmaku.health.enabled` | — | true | 弹幕连接健康检查总开关 |
+| `danmaku.health.intervalSec` | — | 60 | 检查周期（秒），最小 15 |
+| `danmaku.health.startupTimeoutSec` | — | 120 | 开播且开启弹幕后，超过该时长仍未连上即告警，最小 30 |
+| `danmaku.health.stallWindowSec` | — | 600 | 已连接但该窗口内收不到任何数据（含心跳回复）即判定假死，最小 60 |
+| `danmaku.health.autoReconnect` | — | true | 异常/假死时自动重连；每场最多 3 次、间隔 5 分钟。快手为轮询模式，只告警不重建 |
+| `refresh.health.enabled` | — | true | 监听刷新健康检查总开关 |
+| `refresh.health.intervalSec` | — | 60 | 检查周期（秒），最小 15 |
+| `refresh.health.failureLimit` | — | 3 | 连续刷新失败达到该次数即告警，最小 1 |
+| `refresh.health.stallTimeoutSec` | — | 180 | 超过该时长没有一次刷新成功即告警，最小 60 |
 | `Cookie.Bilibili` / `Cookie.DouYin` / `Cookie.KuaiShou` | — | 空 | 支持 `file:xxx.txt` 文件引用，按平台分别配置 |
 | `living.start.shortcut` / `living.end.shortcut` | — | 空 | 开播 / 下播触发的快捷键，小写、多个用逗号分隔（如 `alt+tab,ctrl+s`） |
 | `monitor.maxMonitorThreads` | — | 10 | 同时监听上限，1-100，模板未列出需手动添加 |

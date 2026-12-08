@@ -3,6 +3,7 @@ package cn.zhangheng.douyin.service;
 import cn.zhangheng.douyin.bean.DouYinRoomCounter;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import cn.zhangheng.douyin.browser.DouYinWebcast;
+import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.subtitle.AssGenerator;
 import cn.zhangheng.record.DouyinMessageOuter;
 import cn.zhangheng.record.MessageListener;
@@ -31,6 +32,8 @@ public class DouYinSubtitleService {
     private LogUtil subtitleLog = null;//弹幕日志
     private LogUtil chatLog = null;//聊天日志
     private Long startTime = null;
+    /** 本场次是否应保持弹幕连接：startSubtitle 成功后置真，stopSubtitle 后置假，供健康检查判断 */
+    private volatile boolean expected;
 
     public DouYinSubtitleService(DouYinRoom room) {
         this.room = room;
@@ -149,10 +152,12 @@ public class DouYinSubtitleService {
             }
         });
         webcast.start();
+        expected = true;
 //        log.info("开启弹幕日志记录!{}", subtitleLog.getLogPath());
     }
 
     public synchronized void stopSubtitle() {
+        expected = false;
         if (webcast != null && webcast.isRunning() && subtitleLog != null) {
             webcast.stop();
             chatLog.close();
@@ -170,6 +175,46 @@ public class DouYinSubtitleService {
                 chatLog = null;
                 subtitleLog = null;
             }
+        }
+    }
+
+    /**
+     * 弹幕连接健康状态（只读内存字段，供健康检查线程调用）
+     */
+    public DanmakuHealthSnapshot health() {
+        DanmakuHealthSnapshot health = new DanmakuHealthSnapshot();
+        DouYinWebcast w = webcast;
+        boolean running = w != null && w.isRunning();
+        boolean connected = w != null && w.isConnected();
+        health.setEnabled(expected || running || room.isSubtitleRunning());
+        health.setRunning(running);
+        health.setConnected(connected);
+        health.setConnectedSinceMs(w == null ? 0L : w.getConnectedSinceMs());
+        health.setLastActiveMs(w == null ? 0L : w.getLastMessageMs());
+        if (!expected && !running) {
+            health.setState("未开启");
+        } else if (connected) {
+            health.setState("已连接");
+        } else if (running) {
+            health.setState("连接中");
+        } else {
+            health.setState("连接已断开");
+        }
+        return health;
+    }
+
+    /**
+     * 弹幕连接假死/断线后的自愈：线程还活着就重建 WebSocket，线程已退出则按强制开启重新拉起。
+     * 复用已有弹幕日志，不会把本场日志切段。
+     */
+    public void restartConnection() {
+        DouYinWebcast w = webcast;
+        if (w != null && w.isRunning()) {
+            w.forceReconnect();
+            return;
+        }
+        if (expected && room.isLiving()) {
+            startSubtitle(true);
         }
     }
 }

@@ -2,6 +2,7 @@ package cn.zhangheng.bilibili.service;
 
 import cn.zhangheng.bilibili.bean.BiliRoom;
 import cn.zhangheng.bilibili.danmaku.BiliDanmakuClient;
+import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.subtitle.AssGenerator;
 import cn.zhangheng.record.util.LogUtil;
 import com.zhangheng.util.TimeUtil;
@@ -24,6 +25,8 @@ public class BiliSubtitleService {
     private BiliDanmakuClient client;
     private LogUtil subtitleLog;
     private LogUtil chatLog;
+    /** 本场次是否应保持弹幕连接：startSubtitle 成功后置真，stopSubtitle 后置假，供健康检查判断 */
+    private volatile boolean expected;
 
     public BiliSubtitleService(BiliRoom room) {
         this.room = room;
@@ -96,10 +99,12 @@ public class BiliSubtitleService {
         });
         room.setSubtitleRunning(true);
         client.start();
+        expected = true;
         log.info("开启B站弹幕日志记录：{}", room.getNickname());
     }
 
     public synchronized void stopSubtitle() {
+        expected = false;
         BiliDanmakuClient c = client;
         client = null;
         if (c != null) {
@@ -130,6 +135,48 @@ public class BiliSubtitleService {
 
     public boolean isRunning() {
         return (client != null && client.isRunning()) || room.isSubtitleRunning();
+    }
+
+    /**
+     * 弹幕连接健康状态（只读内存字段，供健康检查线程调用）
+     */
+    public DanmakuHealthSnapshot health() {
+        DanmakuHealthSnapshot health = new DanmakuHealthSnapshot();
+        BiliDanmakuClient c = client;
+        boolean running = c != null && c.isRunning();
+        boolean connected = c != null && c.isConnected();
+        health.setEnabled(expected || running);
+        health.setRunning(running);
+        health.setConnected(connected);
+        health.setConnectedSinceMs(c == null ? 0L : c.getConnectedSinceMs());
+        health.setLastActiveMs(c == null ? 0L : c.getLastMessageMs());
+        health.setReconnectCount(c == null ? 0 : c.getReconnectCount());
+        if (!expected && !running) {
+            health.setState("未开启");
+        } else if (connected) {
+            health.setState("已连接");
+        } else if (running) {
+            int reconnects = c.getReconnectCount();
+            health.setState(reconnects > 0 ? "连接中（已重连 " + reconnects + " 次）" : "连接中");
+        } else {
+            health.setState("连接已断开");
+        }
+        return health;
+    }
+
+    /**
+     * 弹幕连接假死/断线后的自愈：线程还活着就断开当前 WebSocket 交给内层重连，
+     * 线程已退出则按强制开启重建客户端（不改配置、不重建日志文件）。
+     */
+    public void restartConnection() {
+        BiliDanmakuClient c = client;
+        if (c != null && c.isRunning()) {
+            c.forceReconnect();
+            return;
+        }
+        if (expected && room.isLiving()) {
+            startSubtitle(true);
+        }
     }
 
     private void write(LogUtil logUtil, String text) {

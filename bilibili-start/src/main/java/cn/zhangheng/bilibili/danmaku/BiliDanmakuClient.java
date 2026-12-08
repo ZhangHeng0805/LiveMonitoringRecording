@@ -62,6 +62,12 @@ public class BiliDanmakuClient {
     private volatile boolean running = false;
     private volatile boolean open = false;
     private volatile boolean authenticated = false;
+    /** 当前连接建立时间，0 表示未连接 */
+    @Getter
+    private volatile long connectedSinceMs = 0L;
+    /** 最近一次收到任意数据帧（弹幕推送、心跳回复）的时间，0 表示还没收到过 */
+    @Getter
+    private volatile long lastMessageMs = 0L;
     private volatile WebSocket webSocket;
     private volatile CountDownLatch closedLatch;
     private volatile String token;
@@ -219,6 +225,8 @@ public class BiliDanmakuClient {
             @Override
             public void onOpen(WebSocket ws, Response response) {
                 open = true;
+                connectedSinceMs = System.currentTimeMillis();
+                lastMessageMs = connectedSinceMs;
                 log.info("B站弹幕连接成功：{}", room.getNickname());
                 sendAuth(ws);
                 startHeartbeat();
@@ -229,6 +237,7 @@ public class BiliDanmakuClient {
 
             @Override
             public void onMessage(WebSocket ws, ByteString bytes) {
+                lastMessageMs = System.currentTimeMillis();
                 try {
                     parsePackets(bytes.toByteArray(), 0);
                 } catch (Exception e) {
@@ -238,6 +247,7 @@ public class BiliDanmakuClient {
 
             @Override
             public void onMessage(WebSocket ws, String text) {
+                lastMessageMs = System.currentTimeMillis();
                 try {
                     handleMessage(text);
                 } catch (Exception e) {
@@ -249,6 +259,7 @@ public class BiliDanmakuClient {
             public void onClosing(WebSocket ws, int code, String reason) {
                 open = false;
                 authenticated = false;
+                connectedSinceMs = 0L;
                 stopHeartbeat();
                 log.info("B站弹幕正在关闭：{} {} {}", room.getNickname(), code, reason);
             }
@@ -257,6 +268,7 @@ public class BiliDanmakuClient {
             public void onClosed(WebSocket ws, int code, String reason) {
                 open = false;
                 authenticated = false;
+                connectedSinceMs = 0L;
                 stopHeartbeat();
                 log.info("B站弹幕连接关闭：{} {} {}", room.getNickname(), code, reason);
                 countDownLatch();
@@ -266,6 +278,7 @@ public class BiliDanmakuClient {
             public void onFailure(WebSocket ws, Throwable t, Response response) {
                 open = false;
                 authenticated = false;
+                connectedSinceMs = 0L;
                 stopHeartbeat();
                 if (running) {
                     log.error("B站弹幕连接失败：{}", ThrowableUtil.getAllCauseMessage(t));
@@ -734,6 +747,32 @@ public class BiliDanmakuClient {
             }
         }
         return 0;
+    }
+
+    /**
+     * 连接是否可用：线程在跑、WebSocket 已打开、鉴权已通过。
+     * 供弹幕健康检查判断「连没连上」，不能阻塞。
+     */
+    public boolean isConnected() {
+        return running && open && authenticated;
+    }
+
+    public int getReconnectCount() {
+        return reconnectCount.get();
+    }
+
+    /**
+     * 主动断开当前连接，交给 runLoop 按退避策略重连。
+     * 用于连接假死（TCP 还在但收不到数据）时由健康检查触发，不销毁日志与字幕流程。
+     */
+    public void forceReconnect() {
+        WebSocket ws = webSocket;
+        if (!running || ws == null) {
+            return;
+        }
+        log.warn("B站弹幕连接疑似假死，主动断开以触发重连：{}", room.getNickname());
+        // cancel 会回调 onFailure → 释放 closedLatch → runLoop 重新走配置获取与连接
+        ws.cancel();
     }
 
     public void stop() {

@@ -7,6 +7,8 @@ import cn.hutool.json.JSONUtil;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import cn.zhangheng.douyin.browser.DouYinDataHandler;
+import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import com.zhangheng.util.ThrowableUtil;
@@ -33,10 +35,32 @@ public class DouYinDataService {
     private Map<String, String> headers;
     private String url;
     private final DouYinDataHandler handler;
+    /** 最近一次失败原因与时间，供监听健康检查告警正文使用（本类内部吞异常，只能在这里留痕） */
+    private volatile String lastError;
+    private volatile long lastErrorMs;
 
     public DouYinDataService(DouYinRoom room) {
         this.room = room;
         handler = new DouYinDataHandler(room);
+    }
+
+    public String getLastError() {
+        return lastError;
+    }
+
+    /**
+     * 指定时刻之后是否产生过新的失败原因
+     */
+    public String getLastErrorAfter(long sinceMs) {
+        return lastErrorMs >= sinceMs ? lastError : null;
+    }
+
+    private void recordError(String reason) {
+        if (StrUtil.isBlank(reason)) {
+            return;
+        }
+        this.lastError = reason;
+        this.lastErrorMs = System.currentTimeMillis();
     }
 
     public static void main(String[] args) {
@@ -46,7 +70,7 @@ public class DouYinDataService {
 //        DouYinRoom info = new DouYinRoom("兰小美认证信息.txt");
 //        DouYinRoom info = new DouYinRoom("870887192950-7547373102502578971");
 //        DouYinRoom info = new DouYinRoom("816560967344-7549211978108029696-uu子.txt");
-        info.setSetting(setting);
+        info.setSetting(RoomSetting.from(setting, Room.Platform.DouYin));
         DouYinDataService douYinRoomService = new DouYinDataService(info);
         douYinRoomService.refresh(true);
         System.out.println("耗时：" + (System.currentTimeMillis() - sta));
@@ -57,6 +81,9 @@ public class DouYinDataService {
         boolean success = false;
         if (!room.isLiving() || room.getBrowserApi().getDataUrl() == null) {
             success = handler.request();
+            if (!success) {
+                recordError("抖音页面数据抓取失败（疑似风控、Cookie 失效或页面结构变化）");
+            }
         }
         if (room.isLiving() && room.getBrowserApi().getDataUrl() != null) {
             getData(force);
@@ -126,6 +153,7 @@ public class DouYinDataService {
                 } else {
                     String msg = data.getStr("prompts");
                     log.warn("refresh<" + room.getId() + ">: (" + code + ") " + msg);
+                    recordError("抖音接口返回(" + code + ")：" + msg);
                     if (msg.contains("直播已结束")) {
                         room.setLiving(false);
                     }
@@ -135,9 +163,11 @@ public class DouYinDataService {
                 }
             } else {
                 int responseCode = response.code();
+                recordError("抖音接口返回非 JSON（HTTP " + responseCode + "），疑似被风控或 Cookie 失效");
                 System.err.println(Thread.currentThread().getName() + "-" + responseCode + ": " + body);
             }
         } catch (Exception e) {
+            recordError(ThrowableUtil.getAllCauseMessage(e));
             log.error("请求刷新失败！{}", ThrowableUtil.getAllCauseMessage(e));
         }
     }

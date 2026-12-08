@@ -530,4 +530,71 @@ public class Setting {
     @PropertyValue(value = "record.health.errorWindowSec",allowEmpty = false)
     private int recordHealthErrorWindowSec = 600;
 
+    // ---------------------------------------------------------------- 弹幕连接健康检查
+
+    /**
+     * 弹幕连接健康检查总开关
+     */
+    @JmxAttribute(desc = "开启弹幕连接健康检查")
+    @PropertyValue("danmaku.health.enabled")
+    private boolean danmakuHealthEnabled = true;
+
+    /**
+     * 检查周期（秒）
+     */
+    @JmxAttribute(desc = "弹幕健康检查周期（秒）")
+    @PropertyValue(value = "danmaku.health.intervalSec", regex = "^([1-9][0-9]{0,3})$", regexMessage = "必须是 1-9999 的整数")
+    private int danmakuHealthIntervalSec = 60;
+
+    /**
+     * 开播并开启弹幕后，超过该时长仍未连上判定为连接异常（秒）
+     */
+    @JmxAttribute(desc = "弹幕连接超时（秒）")
+    @PropertyValue(value = "danmaku.health.startupTimeoutSec",allowEmpty = false)
+    private int danmakuHealthStartupTimeoutSec = 120;
+
+    /**
+     * 已连接但在这段时间内没有任何数据（含心跳回复），判定为连接假死（秒）
+     */
+    @JmxAttribute(desc = "弹幕无数据判定窗口（秒）")
+    @PropertyValue(value = "danmaku.health.stallWindowSec",allowEmpty = false)
+    private int danmakuHealthStallWindowSec = 600;
+
+    /**
+     * 连接异常/假死时是否自动重连（B站、抖音重建 WebSocket，快手重新拉起轮询）
+     */
+    @JmxAttribute(desc = "弹幕异常时自动重连")
+    @PropertyValue(value = "danmaku.health.autoReconnect",allowEmpty = false)
+    private boolean danmakuHealthAutoReconnect = true;
+
+    // ---------------------------------------------------------------- 监听刷新健康检查
+
+    /**
+     * 监听刷新健康检查总开关
+     */
+    @JmxAttribute(desc = "开启监听刷新健康检查")
+    @PropertyValue("refresh.health.enabled")
+    private boolean refreshHealthEnabled = true;
+
+    /**
+     * 检查周期（秒）
+     */
+    @JmxAttribute(desc = "监听刷新健康检查周期（秒）")
+    @PropertyValue(value = "refresh.health.intervalSec", regex = "^([1-9][0-9]{0,3})$", regexMessage = "必须是 1-9999 的整数")
+    private int refreshHealthIntervalSec = 60;
+
+    /**
+     * 连续刷新失败达到该次数即告警
+     */
+    @JmxAttribute(desc = "监听刷新连续失败阈值")
+    @PropertyValue(value = "refresh.health.failureLimit",allowEmpty = false)
+    private int refreshHealthFailureLimit = 3;
+
+    /**
+     * 超过该时长没有一次刷新成功即告警（秒），兜底「偶尔成功一次、实际上一直坏着」
+     */
+    @JmxAttribute(desc = "监听刷新超时（秒）")
+    @PropertyValue(value = "refresh.health.stallTimeoutSec",allowEmpty = false)
+    private int refreshHealthStallTimeoutSec = 180;
+
 }

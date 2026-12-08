@@ -36,6 +36,12 @@ public class DouYinWebSocket {
     private volatile boolean isRunning = false;
     @Getter
     private final AtomicBoolean isOpen = new AtomicBoolean(false);
+    /** 当前连接建立时间，0 表示未连接 */
+    @Getter
+    private volatile long connectedSinceMs = 0L;
+    /** 最近一次收到任意数据帧的时间（弹幕/礼物/统计推送），0 表示还没收到过 */
+    @Getter
+    private volatile long lastMessageMs = 0L;
     private final CountDownLatch latch = new CountDownLatch(1);
 
 
@@ -64,6 +70,8 @@ public class DouYinWebSocket {
                 log.info("DouYinWebSocket【√】连接成功");
                 isOpen.set(true);
                 isRunning = true;
+                connectedSinceMs = System.currentTimeMillis();
+                lastMessageMs = connectedSinceMs;
                 startHeartbeat();
                 if (socketListener != null) socketListener.onOpen(ws, response);
             }
@@ -78,6 +86,7 @@ public class DouYinWebSocket {
             public void onClosing(WebSocket webSocket, int code, String reason) {
                 isOpen.set(false);
                 isRunning = false;
+                connectedSinceMs = 0L;
                 stopHeartbeat();
                 if (socketListener != null) socketListener.onClosing(webSocket, code, reason);
             }
@@ -85,6 +94,7 @@ public class DouYinWebSocket {
             @Override
             public void onFailure(WebSocket webSocket, Throwable t, Response response) {
                 isOpen.set(false);
+                connectedSinceMs = 0L;
                 if (t instanceof java.io.EOFException) {
                     isRunning = false;
                     log.warn("DouYinWebSocket正常关闭!{}", t.getMessage() != null ? t.getMessage() : "");
@@ -99,6 +109,7 @@ public class DouYinWebSocket {
 
             @Override
             public void onMessage(WebSocket webSocket, okio.ByteString bytes) {
+                lastMessageMs = System.currentTimeMillis();
                 douyinLiveDecoder.parse(webSocket, bytes.toByteArray());
                 if (socketListener != null) socketListener.onMessage(webSocket, bytes);
             }
@@ -114,6 +125,13 @@ public class DouYinWebSocket {
     public void setMessageListener(MessageListener messageListener) {
         this.messageListener = messageListener;
         if (douyinLiveDecoder != null) douyinLiveDecoder.setListener(messageListener);
+    }
+
+    /**
+     * 连接是否可用：WebSocket 已打开且没被标记关闭，供弹幕健康检查判断「连没连上」
+     */
+    public boolean isConnected() {
+        return isOpen.get() && isRunning;
     }
 
     // 启动心跳：每20秒发送一次Ping

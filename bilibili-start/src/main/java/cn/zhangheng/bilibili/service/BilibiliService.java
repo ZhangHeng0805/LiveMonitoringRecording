@@ -3,6 +3,7 @@ package cn.zhangheng.bilibili.service;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.bilibili.bean.BiliRoom;
+import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import cn.zhangheng.record.service.RoomService;import com.zhangheng.util.TimeUtil;
 import com.zhangheng.util.UserAgentUtil;
@@ -110,6 +111,16 @@ public class BilibiliService extends RoomService<BiliRoom> {
     @Override
     public boolean isOpenSubtitle() {
         return subtitleService.isRunning();
+    }
+
+    @Override
+    public DanmakuHealthSnapshot danmakuHealth() {
+        return subtitleService.health();
+    }
+
+    @Override
+    public void restartDanmakuConnection() {
+        subtitleService.restartConnection();
     }
 
 

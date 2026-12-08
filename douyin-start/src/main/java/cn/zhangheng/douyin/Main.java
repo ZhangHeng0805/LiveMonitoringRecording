@@ -3,6 +3,7 @@ package cn.zhangheng.douyin;
 import cn.zhangheng.record.service.ApplicationMain;
 import cn.zhangheng.record.service.MonitorMain;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import cn.zhangheng.douyin.service.DouYinMain;
 
@@ -20,8 +21,8 @@ public class Main extends ApplicationMain<DouYinRoom> {
     }
 
     @Override
-    protected MonitorMain<DouYinRoom, ?> getMonitorMain(DouYinRoom room) {
-        return new DouYinMain(room.getSetting());
+    protected MonitorMain<DouYinRoom, ?> getMonitorMain(DouYinRoom room, Setting setting) {
+        return new DouYinMain(setting);
     }
 
     @Override

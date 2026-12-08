@@ -165,6 +165,7 @@ function createLivingRoomElement(item, index) {
         displayViewers = room.userCountStr || 0;
     }
     div.innerHTML = `${createRoomHeadElement(item)}
+                    ${renderRoomHealthStrip(item.key)}
                     <div class="lml-card-body">
                         <!-- 直播封面与信息 -->
                         <div class="lml-main" title="${escapeHtml(room.statistics || "")}">
@@ -374,6 +375,470 @@ function getPlayVideoSelectButton(title, options, biliProxy) {
     return html;
 }
 
+/* ==========================================================================
+ * 房间健康检查展示
+ * - 数据源：/alert/status 的 healthRooms（后端 RoomHealthMonitor.describe()）
+ * - 卡片上一条健康状态条，点开看该房间详情；工具栏「健康总览」按严重程度列全部房间
+ * - 与房间列表分开拉取：跟随 30 秒刷新顺带更新，失败静默保留上一次结果
+ * ========================================================================== */
+
+// 房间 key -> 健康条目；healthState 记录开关、周期与最近一次拉取结果
+const roomHealthCache = new Map();
+const healthState = {
+    loaded: false,
+    fetchFailed: false,
+    checkedAt: 0,
+    recordEnabled: false,
+    danmakuEnabled: false,
+    refreshEnabled: false,
+    failureLimit: 3,
+    intervals: {},
+};
+let healthFetching = false;
+
+const HEALTH_LEVEL_WEIGHT = {off: 0, ok: 1, warn: 2, error: 3};
+
+// 拉取健康状态：静默失败，不打断房间列表刷新
+async function refreshHealthStatus() {
+    if (healthFetching) return;
+    healthFetching = true;
+    try {
+        const res = await authFetch((window.MainUrl || "") + "alert/status?_t=" + Date.now(), {
+            method: "GET",
+            credentials: "include",
+            cache: "no-store"
+        }, API_AUTH_MODE.NORMAL);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const body = await res.json();
+        if (!body || body.code !== 0 || !body.data) {
+            throw new Error((body && body.message) || "返回数据异常");
+        }
+        const data = body.data;
+        healthState.recordEnabled = !!data.healthEnabled;
+        healthState.danmakuEnabled = !!data.danmakuHealthEnabled;
+        healthState.refreshEnabled = !!data.refreshHealthEnabled;
+        healthState.failureLimit = Math.max(1, healthNum(data.refreshHealthFailureLimit) || 3);
+        healthState.intervals = {
+            record: healthNum(data.healthIntervalSec),
+            danmaku: healthNum(data.danmakuHealthIntervalSec),
+            refresh: healthNum(data.refreshHealthIntervalSec),
+        };
+        healthState.loaded = true;
+        healthState.fetchFailed = false;
+        healthState.checkedAt = Date.now();
+        roomHealthCache.clear();
+        (Array.isArray(data.healthRooms) ? data.healthRooms : []).forEach(function (item) {
+            if (item && item.key) roomHealthCache.set(String(item.key), item);
+        });
+    } catch (e) {
+        healthState.fetchFailed = true;
+        console.warn("[health] 健康状态获取失败：", e && e.message ? e.message : e);
+    } finally {
+        healthFetching = false;
+        applyHealthToCards();
+        updateHealthToolbar();
+    }
+}
+
+function healthNum(value) {
+    const n = Number(value);
+    return isFinite(n) ? n : 0;
+}
+
+function healthBytes(bytes) {
+    const n = Number(bytes);
+    if (!isFinite(n) || n <= 0) return "—";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let index = 0;
+    let value = n;
+    while (value >= 1024 && index < units.length - 1) {
+        value /= 1024;
+        index++;
+    }
+    return (index === 0 ? value : value.toFixed(value >= 100 ? 0 : 1)) + " " + units[index];
+}
+
+// 相对时间：健康状态看「多久之前」比看绝对时间更直观
+function healthAgo(ms) {
+    const time = healthNum(ms);
+    if (time <= 0) return "未知";
+    const diff = Date.now() - time;
+    if (diff < 10000) return "刚刚";
+    if (diff < 60000) return Math.round(diff / 1000) + " 秒前";
+    if (diff < 3600000) return Math.round(diff / 60000) + " 分钟前";
+    if (diff < 86400000) return Math.round(diff / 3600000) + " 小时前";
+    return Math.round(diff / 86400000) + " 天前";
+}
+
+// 详情里空间有限，时间只留「月-日 时:分:秒」，完整日期放 title
+function healthClock(ms) {
+    const time = healthNum(ms);
+    if (time <= 0) return "—";
+    const d = new Date(time);
+    if (isNaN(d.getTime())) return "—";
+    const pad = function (n) {
+        return (n < 10 ? "0" : "") + n;
+    };
+    return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " "
+        + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+}
+
+// data 里的房间名形如「昵称 [DouYin]」，展示时把平台换成中文
+function healthRoomLabel(h, fallback) {
+    const raw = String((h && h.room) || fallback || "");
+    const matched = raw.match(/^(.*?)\s*\[([^\]]+)\]$/);
+    if (!matched) return raw;
+    const platform = (typeof platformName !== "undefined" && platformName[matched[2]]) || matched[2];
+    return matched[1] + " [" + platform + "]";
+}
+
+/**
+ * 把一条 healthRooms 原始数据翻译成展示模型
+ * @returns {{level:string, summary:string, reason:string, checks:Array}}
+ */
+function buildHealthView(h) {
+    if (!h) {
+        return {level: "unknown", summary: "读取中…", reason: "", checks: []};
+    }
+
+    // ---------- 监听刷新 ----------
+    const refresh = {
+        id: "refresh", name: "刷新", icon: "fa-refresh",
+        level: "off", short: "未启用", tip: "监听刷新健康检查未启用",
+        details: [], reason: "",
+    };
+    if (healthState.refreshEnabled) {
+        const attempts = healthNum(h.refreshAttempts);
+        const failures = healthNum(h.refreshFailures);
+        const consec = healthNum(h.refreshConsecutiveFailures);
+        const limit = Math.max(1, healthNum(healthState.failureLimit) || 3);
+        refresh.level = consec >= limit ? "error" : (consec > 0 ? "warn" : "ok");
+        refresh.short = consec > 0 ? "失败 " + consec : "正常";
+        refresh.tip = consec > 0
+            ? "监听刷新连续失败 " + consec + " 次" + (h.refreshLastError ? "：" + h.refreshLastError : "")
+            : "监听数据刷新正常" + (h.refreshLastSuccessMs ? "，最近一次成功在" + healthAgo(h.refreshLastSuccessMs) : "");
+        refresh.details = [
+            ["本场尝试", attempts + " 次"],
+            ["累计失败", failures + " 次"],
+            ["连续失败", consec + " 次（阈值 " + limit + "）"],
+            ["最近成功", h.refreshLastSuccessMs ? healthClock(h.refreshLastSuccessMs) : "本场暂无"],
+        ];
+        if (h.refreshLastFailureMs) {
+            refresh.details.push(["最近失败", healthClock(h.refreshLastFailureMs)]);
+        }
+        if (h.refreshLastCostMs) {
+            refresh.details.push(["刷新耗时", healthNum(h.refreshLastCostMs) + " ms"]);
+        }
+        if (h.refreshLastError) {
+            refresh.reason = h.refreshLastError;
+        }
+    }
+
+    // ---------- 弹幕连接 ----------
+    const danmaku = {
+        id: "danmaku", name: "弹幕", icon: "fa-commenting",
+        level: "off", short: "未启用", tip: "弹幕连接健康检查未启用",
+        details: [], reason: "",
+    };
+    if (healthState.danmakuEnabled) {
+        const connected = !!h.danmakuConnected;
+        const stateText = (h.danmakuState && String(h.danmakuState).trim()) || "";
+        if (!h.danmakuEnabled) {
+            danmaku.level = "off";
+            danmaku.short = "未开启";
+            danmaku.tip = "本场未开启弹幕记录，不检查连接状态";
+        } else if (connected) {
+            danmaku.level = "ok";
+            danmaku.short = "已连接";
+            danmaku.tip = "弹幕连接正常" + (stateText ? "：" + stateText : "");
+        } else {
+            danmaku.level = "warn";
+            danmaku.short = "未连接";
+            danmaku.tip = stateText || "弹幕连接已断开";
+            danmaku.reason = (stateText || "弹幕连接已断开") + "，健康检查会自动尝试重连（每场最多 3 次，间隔 5 分钟）";
+        }
+        danmaku.details = [
+            ["本场弹幕", h.danmakuEnabled ? "已开启" : "未开启"],
+            ["连接状态", connected ? "已连接" : "未连接"],
+        ];
+        if (h.danmakuConnectedSinceMs) {
+            danmaku.details.push([connected ? "连接于" : "上次连接", healthAgo(h.danmakuConnectedSinceMs)]);
+        }
+        if (h.danmakuLastActiveMs) {
+            danmaku.details.push(["最近数据", healthAgo(h.danmakuLastActiveMs)]);
+        }
+        if (healthNum(h.danmakuReconnectCount) > 0) {
+            danmaku.details.push(["自动重连", healthNum(h.danmakuReconnectCount) + " 次"]);
+        }
+        if (healthNum(h.danmakuStallCount) > 0) {
+            danmaku.details.push(["判定掉线", healthNum(h.danmakuStallCount) + " 次"]);
+        }
+    }
+
+    // ---------- 录制 ----------
+    const record = {
+        id: "record", name: "录制", icon: "fa-video-camera",
+        level: "off", short: "未启用", tip: "录制健康检查未启用",
+        details: [], reason: "",
+    };
+    if (healthState.recordEnabled) {
+        const stalls = healthNum(h.stallCount);
+        const restarts = healthNum(h.restartCount);
+        record.level = stalls > 0 ? "warn" : "ok";
+        record.short = stalls > 0 ? "停滞 " + stalls : "正常";
+        record.tip = stalls > 0
+            ? "检测到录制停滞 " + stalls + " 次" + (restarts > 0 ? "，已自动重启 " + restarts + " 次" : "")
+            : "录制状态正常" + (restarts > 0 ? "，本场自动重启 " + restarts + " 次" : "");
+        record.details = [
+            ["当前状态", h.recording ? "录制中" : "未录制"],
+            ["录制文件", healthBytes(h.sizeBytes)],
+            ["录制停滞", stalls + " 次"],
+            ["自动重启", restarts + " 次"],
+        ];
+    }
+
+    // 展示顺序：录制 → 弹幕 → 刷新（详情弹窗里刷新单独占整行）
+    const checks = [record, danmaku, refresh];
+
+    // ---------- 汇总 ----------
+    let level = "off";
+    let warnCount = 0;
+    let errorCount = 0;
+    let reason = "";
+    checks.forEach(function (check) {
+        if (HEALTH_LEVEL_WEIGHT[check.level] > HEALTH_LEVEL_WEIGHT[level]) level = check.level;
+        if (check.level === "warn") warnCount++;
+        if (check.level === "error") errorCount++;
+    });
+    // 总览里只留一句原因：刷新失败通常最能说明问题，其次弹幕，最后录制
+    [refresh, danmaku, record].some(function (check) {
+        if (!check.reason) return false;
+        reason = check.name + "：" + check.reason;
+        return true;
+    });
+    let summary = "运行正常";
+    if (level === "error") summary = errorCount + " 项异常";
+    else if (level === "warn") summary = warnCount + " 项需关注";
+    else if (level === "off") summary = "检查未启用";
+    return {level: level, summary: summary, reason: reason, checks: checks};
+}
+
+// 卡片里的健康状态条（外层节点由 renderRoomHealthStrip 生成）
+function healthStripInnerHtml(h, view) {
+    if (!view) {
+        return `<span class="lml-health-main">
+                    <i class="fa fa-heartbeat"></i><b>健康</b>
+                    <span class="lml-health-summary">读取中…</span>
+                </span>`;
+    }
+    const pills = view.checks
+        .filter(function (check) {
+            return check.level !== "off";
+        })
+        .map(function (check) {
+            return `<span class="lml-health-pill is-${check.level}" title="${escapeHtml(check.tip)}">${escapeHtml(check.name)}·${escapeHtml(check.short)}</span>`;
+        })
+        .join("");
+    return `<span class="lml-health-main">
+                <i class="fa fa-heartbeat"></i><b>健康</b>
+                <span class="lml-health-summary">${escapeHtml(view.summary)}</span>
+            </span>
+            <span class="lml-health-pills">${pills || `<span class="lml-health-pill is-off">检查未启用</span>`}</span>
+            <i class="fa fa-angle-right"></i>`;
+}
+
+function renderRoomHealthStrip(key) {
+    const h = roomHealthCache.get(key);
+    const view = h ? buildHealthView(h) : null;
+    const level = view ? view.level : "unknown";
+    const hidden = healthState.loaded && !h ? " is-hidden" : "";
+    return `<button type="button" class="lml-health is-${level}${hidden}"
+                    data-health-key="${escapeHtml(key)}" data-health-act="detail"
+                    title="查看该房间的录制、弹幕连接与监听刷新健康情况">
+                ${healthStripInnerHtml(h, view)}
+            </button>`;
+}
+
+// 房间列表刷新后，把最新健康状态贴回卡片（避免为健康数据重建整张卡片）
+function applyHealthToCards() {
+    document.querySelectorAll(".lml-health[data-health-key]").forEach(function (node) {
+        const key = String(node.getAttribute("data-health-key"));
+        const h = roomHealthCache.get(key);
+        // 已经拉到过数据、但这份数据里没有该房间：多半未开播/未纳入检查，整条隐藏
+        if (healthState.loaded && !h) {
+            node.classList.add("is-hidden");
+            return;
+        }
+        node.classList.remove("is-hidden");
+        const view = h ? buildHealthView(h) : null;
+        node.className = "lml-health is-" + (view ? view.level : "unknown");
+        node.innerHTML = healthStripInnerHtml(h, view);
+    });
+}
+
+function updateHealthToolbar() {
+    const chip = document.getElementById("health-chip");
+    const label = document.getElementById("health-summary");
+    if (!chip || !label) return;
+    const setState = function (level, text, tip) {
+        chip.className = "lml-health-chip is-" + level;
+        chip.title = "房间健康：" + (tip || text) + "，点击查看详情";
+        label.textContent = text;
+    };
+    if (!healthState.loaded) {
+        setState(healthState.fetchFailed ? "off" : "unknown", healthState.fetchFailed ? "不可用" : "检查中");
+        return;
+    }
+    // 三类检查全部关掉时没有房间可统计，先报「未启用」，避免误读成没有房间
+    if (!healthState.recordEnabled && !healthState.danmakuEnabled && !healthState.refreshEnabled) {
+        setState("off", "检查未启用");
+        return;
+    }
+    if (!roomHealthCache.size) {
+        setState("off", "暂无房间");
+        return;
+    }
+    let warn = 0;
+    let error = 0;
+    roomHealthCache.forEach(function (h) {
+        const view = buildHealthView(h);
+        if (view.level === "error") error++;
+        else if (view.level === "warn") warn++;
+    });
+    // 具体数量放在悬停提示里，避免和右侧「N 个房间」两个数字并排互相干扰
+    if (error > 0) {
+        setState("error", "存在异常", error + " 个房间异常" + (warn > 0 ? "、" + warn + " 个房间需关注" : ""));
+    } else if (warn > 0) {
+        setState("warn", "需关注", warn + " 个房间需关注");
+    } else {
+        setState("ok", "全部正常");
+    }
+}
+
+function healthCheckCardHtml(check) {
+    const kvs = (check.details || []).map(function (pair) {
+        return `<div><dt>${escapeHtml(pair[0])}</dt><dd title="${escapeHtml(pair[1])}">${escapeHtml(pair[1])}</dd></div>`;
+    }).join("");
+    const reason = check.reason
+        ? `<p class="lml-hd-reason${check.level === "error" ? " is-error" : ""}"><i class="fa fa-info-circle"></i>${escapeHtml(check.reason)}</p>`
+        : "";
+    // 监听刷新字段最多，详情里单独占整行并排在最前
+    const wide = check.id === "refresh" ? " is-wide" : "";
+    return `<section class="lml-hd-check is-${check.level}${wide}">
+                <header>
+                    <i class="fa ${check.icon}"></i>${escapeHtml(check.name)}
+                    <span class="lml-hd-check-state">${escapeHtml(check.short)}</span>
+                </header>
+                ${kvs ? `<dl class="lml-hd-kv">${kvs}</dl>` : ""}
+                ${reason}
+            </section>`;
+}
+
+// 单个房间的健康详情弹窗
+function openRoomHealthDetail(key) {
+    const h = roomHealthCache.get(String(key));
+    if (!h) {
+        notifyDialog("该房间暂时没有健康检查数据，可能未开播或健康检查未启用。", {title: "房间健康", tone: "warn"});
+        return;
+    }
+    const view = buildHealthView(h);
+    const icon = view.level === "ok" ? "fa-heartbeat" : "fa-exclamation-triangle";
+    const sub = [
+        h.living ? "直播中" : "未直播",
+        h.recording ? "录制中" : "未录制",
+        h.danmakuEnabled ? "弹幕已开启" : "",
+    ].filter(Boolean).join(" · ");
+    const intervals = healthState.intervals || {};
+    const cycle = [];
+    if (healthState.recordEnabled && intervals.record) cycle.push("录制 " + intervals.record + " 秒");
+    if (healthState.danmakuEnabled && intervals.danmaku) cycle.push("弹幕 " + intervals.danmaku + " 秒");
+    if (healthState.refreshEnabled && intervals.refresh) cycle.push("刷新 " + intervals.refresh + " 秒");
+    const html = `<div class="lml-hd">
+            <div class="lml-hd-summary is-${view.level}">
+                <div class="lml-hd-icon"><i class="fa ${icon}"></i></div>
+                <div class="lml-hd-main">
+                    <p class="lml-hd-title">${escapeHtml(view.summary)}</p>
+                    <p class="lml-hd-sub">${escapeHtml(healthRoomLabel(h, String(key)))} · ${escapeHtml(sub)}</p>
+                </div>
+                <span class="lml-hd-updated">${escapeHtml(healthAgo(healthState.checkedAt))}更新</span>
+            </div>
+            <div class="lml-hd-checks">${view.checks.map(healthCheckCardHtml).join("")}</div>
+            <p class="lml-hd-foot">
+                健康检查由后端定时运行${cycle.length ? "（" + escapeHtml(cycle.join(" · ")) + "）" : ""}；异常会写入告警记录，可在「直播历史数据 → 告警记录」中查看完整原因。
+            </p>
+        </div>`;
+    setModalContent("房间健康 · " + healthRoomLabel(h, key), html, [{
+        text: "关闭",
+        className: "bg-gray-200 text-gray-800 hover:bg-gray-300 focus:ring-gray-400",
+        onClick: closeModal,
+    }], {maxWidth: "46rem"});
+}
+
+// 全部房间的健康总览：按严重程度排序，点一行进单房间详情
+function openHealthOverview() {
+    if (!healthState.loaded && !roomHealthCache.size) {
+        notifyDialog(healthState.fetchFailed
+            ? "健康状态接口暂时不可用，请稍后重试。"
+            : "健康状态还在读取，请稍候。", {title: "健康总览", tone: "warn"});
+        return;
+    }
+    const order = {error: 0, warn: 1, ok: 2, off: 3, unknown: 4};
+    const rows = Array.from(roomHealthCache.keys()).map(function (key) {
+        const h = roomHealthCache.get(key);
+        return {key: key, h: h, view: buildHealthView(h)};
+    }).sort(function (a, b) {
+        const wa = order[a.view.level] === undefined ? 9 : order[a.view.level];
+        const wb = order[b.view.level] === undefined ? 9 : order[b.view.level];
+        if (wa !== wb) return wa - wb;
+        return String(a.h.room || a.key).localeCompare(String(b.h.room || b.key));
+    });
+
+    let error = 0;
+    let warn = 0;
+    rows.forEach(function (row) {
+        if (row.view.level === "error") error++;
+        else if (row.view.level === "warn") warn++;
+    });
+    const headline = error > 0
+        ? `<span class="is-error">${error} 个房间异常</span>${warn ? " · " + warn + " 个需关注" : ""}`
+        : (warn > 0 ? `<span class="is-warn">${warn} 个房间需关注</span>` : `<span class="is-ok">所有房间运行正常</span>`);
+
+    const list = rows.map(function (row) {
+        const h = row.h;
+        const view = row.view;
+        const pills = view.checks.map(function (check) {
+            return `<span class="lml-health-pill is-${check.level}" title="${escapeHtml(check.tip)}">${escapeHtml(check.name)}·${escapeHtml(check.short)}</span>`;
+        }).join("");
+        const sub = view.reason
+            ? `<span class="lml-ho-sub" title="${escapeHtml(view.reason)}">${escapeHtml(view.reason)}</span>`
+            : `<span class="lml-ho-sub">${escapeHtml(h.recording ? "录制中" : (h.living ? "直播中，未录制" : "未直播"))}</span>`;
+        return `<button type="button" class="lml-ho-row is-${view.level}" data-health-open="${escapeHtml(row.key)}">
+                    <span class="lml-ho-dot"></span>
+                    <span class="lml-ho-main">
+                        <span class="lml-ho-name">${escapeHtml(healthRoomLabel(h, row.key))}</span>
+                        ${sub}
+                    </span>
+                    <span class="lml-ho-pills">${pills}</span>
+                    <i class="fa fa-angle-right"></i>
+                </button>`;
+    }).join("");
+
+    const html = `<div class="lml-ho">
+            <div class="lml-ho-head">
+                <span class="lml-ho-headline">${headline}</span>
+                <span class="lml-ho-time">${escapeHtml(healthAgo(healthState.checkedAt))}更新</span>
+            </div>
+            <div class="lml-ho-list">${list || `<div class="lml-ho-empty">当前没有纳入健康检查的房间</div>`}</div>
+            <p class="lml-hd-foot">点任意一行查看明细；数据随房间列表每 30 秒刷新一次，拉取失败时保留上次结果。</p>
+        </div>`;
+
+    setModalContent("健康总览", html, [{
+        text: "关闭",
+        className: "bg-gray-200 text-gray-800 hover:bg-gray-300 focus:ring-gray-400",
+        onClick: closeModal,
+    }], {maxWidth: "48rem"});
+}
+
 /**
  * 卡片按钮统一事件委托：按钮只需带 data-act（可选 data-key/data-flag）
  * 房间对象从 roomCache 取，避免把 key 拼进 onclick 属性
@@ -387,6 +852,24 @@ function initRoomCardActions() {
     }
 
     document.addEventListener("click", function (event) {
+        // 健康状态：卡片状态条 / 工具栏总览 / 总览弹窗里的房间行
+        const healthBtn = event.target.closest("[data-health-act]");
+        if (healthBtn) {
+            event.preventDefault();
+            if (healthBtn.dataset.healthAct === "overview") {
+                openHealthOverview();
+            } else if (healthBtn.dataset.healthAct === "detail") {
+                openRoomHealthDetail(healthBtn.dataset.healthKey);
+            }
+            return;
+        }
+        const healthRow = event.target.closest("[data-health-open]");
+        if (healthRow) {
+            event.preventDefault();
+            openRoomHealthDetail(healthRow.dataset.healthOpen);
+            return;
+        }
+
         const toggle = event.target.closest("[data-more-toggle]");
         if (toggle) {
             const box = toggle.closest(".lml-more");

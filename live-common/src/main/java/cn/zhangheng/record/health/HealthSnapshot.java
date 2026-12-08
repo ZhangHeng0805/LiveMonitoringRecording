@@ -6,7 +6,7 @@ import lombok.Data;
  * @author: ZhangHeng
  * @email: zhangheng_0805@163.com
  * @version: 1.0
- * @description: 某一时刻的录制健康快照。由 {@link RecordHealthProbe} 从监听器里取，
+ * @description: 某一时刻的房间健康快照（录制 + 弹幕连接）。由 {@link RoomHealthProbe} 从监听器里取，
  * 检查器只认这份纯数据，不直接碰 Recorder / Room，方便单测与扩展。
  */
 @Data
@@ -44,6 +44,28 @@ public class HealthSnapshot {
     private int recentErrorCount;
     /** 录制目录剩余空间（字节），-1 表示取不到 */
     private long diskFreeBytes = -1L;
+
+    // ---------------------------------------------------------------- 弹幕连接
+
+    /** 本场次是否已开启弹幕记录（应保持连接） */
+    private boolean danmakuEnabled;
+    /** 弹幕客户端/轮询线程是否还在运行 */
+    private boolean danmakuRunning;
+    /** 弹幕连接是否可用（WebSocket 打开并鉴权通过，或轮询正常返回） */
+    private boolean danmakuConnected;
+    /** 当前弹幕连接的建立时间，0 表示未连接 */
+    private long danmakuConnectedSinceMs;
+    /** 最近一次收到弹幕数据/心跳响应的时间，0 表示还没收到过 */
+    private long danmakuLastActiveMs;
+    /** 弹幕累计重连次数 */
+    private int danmakuReconnectCount;
+    /** 弹幕连接状态描述 */
+    private String danmakuState;
+
+    // ---------------------------------------------------------------- 监听刷新
+
+    /** 监听数据刷新健康统计（每次 getRoomData 都会更新），null 表示平台没有上报 */
+    private RefreshHealthSnapshot refreshHealth;
 
     /** 展示用：房间名 + ID */
     public String displayName() {

@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.bilibili.util.BiliCookieUtil;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.Setting;
 import lombok.Getter;
 import lombok.Setter;
@@ -81,7 +82,7 @@ public class BiliRoom extends Room {
     }
 
     @Override
-    public void initSetting(Setting setting) {
+    public void initSetting(RoomSetting setting) {
         // 直播间自己的 Cookie 优先，不能被全局配置覆盖
         ensureCookie();
     }
@@ -93,8 +94,8 @@ public class BiliRoom extends Room {
     public void ensureCookie() {
         String existing = getCookie();
         if (StrUtil.isNotBlank(existing) && !"null".equalsIgnoreCase(existing)) return;
-        Setting setting = getSetting();
-        String cookie = setting == null ? null : Setting.parseCookie(setting.getCookieBili());
+        RoomSetting setting = getSetting();
+        String cookie = setting == null ? null : Setting.parseCookie(setting.getCookie());
         if (StrUtil.isBlank(cookie) || "null".equalsIgnoreCase(cookie)) {
             cookie = BiliCookieUtil.getGuestCookie();
         }

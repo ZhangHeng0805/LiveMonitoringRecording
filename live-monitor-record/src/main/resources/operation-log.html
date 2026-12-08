@@ -301,7 +301,7 @@
         <h3 id="authTitle">操作验证</h3>
         <p>操作日志属于私密接口，需要验证操作秘钥（设备标识 ID）换取秘钥令牌后才能读取。</p>
         <input id="authKey" type="password" autocomplete="off" placeholder="请输入操作秘钥">
-        <label class="chk"><input type="checkbox" id="authRemember">记住秘钥</label>
+        <label class="chk"><input type="checkbox" id="authRemember" checked>记住秘钥</label>
         <div class="auth-tip" id="authTip" hidden></div>
         <div class="auth-actions">
             <button class="btn" id="authCancel" type="button">取消</button>
@@ -392,7 +392,12 @@
                 const cancelBtn = $('#authCancel');
                 tip.textContent = message || '';
                 tip.hidden = !message;
-                input.value = '';
+                // 有记住的秘钥就回填，只让用户确认/微调，不要求重新输入
+                try {
+                    input.value = (window.localStorage && window.localStorage.getItem('actionKey')) || '';
+                } catch (e) {
+                    input.value = '';
+                }
                 mask.hidden = false;
                 setTimeout(function () { input.focus(); }, 30);
 
@@ -410,12 +415,8 @@
                         input.focus();
                         return;
                     }
-                    try {
-                        if ($('#authRemember').checked) window.localStorage.setItem('actionKey', key);
-                        else window.localStorage.removeItem('actionKey');
-                    } catch (e) {
-                    }
-                    close(key);
+                    // 只把输入结果交回去，校验成功后再写 localStorage，避免错误秘钥覆盖已记住的
+                    close({key: key, remember: $('#authRemember').checked});
                 };
                 cancelBtn.onclick = function () { close(null); };
                 mask.onclick = function (e) { if (e.target === mask) close(null); };
@@ -428,6 +429,8 @@
 
         async function requestSecretToken(message) {
             let key = null;
+            let remember = true;
+            let asked = false;
             try {
                 key = window.localStorage.getItem('actionKey');
             } catch (e) {
@@ -435,8 +438,11 @@
             let needAsk = !key;
             while (true) {
                 if (needAsk) {
-                    key = await askActionKey(message);
-                    if (!key) return null;
+                    const answer = await askActionKey(message);
+                    if (!answer) return null;
+                    key = answer.key;
+                    remember = answer.remember;
+                    asked = true;
                 }
                 try {
                     const res = await fetch(new URL('action/auth?actionKey=' + encodeURIComponent(key), PAGE_ROOT).toString(),
@@ -444,6 +450,13 @@
                     const msg = await res.json();
                     if (msg && msg.code === 0 && msg.data && msg.data.token) {
                         saveSecretToken(msg.data.token, msg.data.expireSec || 7200);
+                        if (asked) {
+                            try {
+                                if (remember) window.localStorage.setItem('actionKey', key);
+                                else window.localStorage.removeItem('actionKey');
+                            } catch (e) {
+                            }
+                        }
                         return msg.data.token;
                     }
                     message = (msg && msg.message) || '操作秘钥错误';

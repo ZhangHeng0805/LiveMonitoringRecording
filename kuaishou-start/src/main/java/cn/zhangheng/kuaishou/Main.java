@@ -3,6 +3,7 @@ package cn.zhangheng.kuaishou;
 import cn.zhangheng.record.service.ApplicationMain;
 import cn.zhangheng.record.service.MonitorMain;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.kuaishou.bean.KuaiShouRoom;
 import cn.zhangheng.kuaishou.service.KuaiShouMain;
 
@@ -12,8 +13,8 @@ public class Main extends ApplicationMain<KuaiShouRoom> {
     }
 
     @Override
-    protected MonitorMain<KuaiShouRoom, ?> getMonitorMain(KuaiShouRoom room) {
-        return new KuaiShouMain(room.getSetting());
+    protected MonitorMain<KuaiShouRoom, ?> getMonitorMain(KuaiShouRoom room, Setting setting) {
+        return new KuaiShouMain(setting);
     }
 
     @Override

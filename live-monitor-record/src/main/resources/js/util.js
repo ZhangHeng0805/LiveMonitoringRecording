@@ -70,9 +70,9 @@ const TOKEN_KEYS = {
 const API_TOKEN_MIN_LEFT = 5 * 60 * 1000; // 剩余不足 5 分钟即提前续期
 
 /**
- * 本次页面会话是否亲手验证过操作秘钥。
- * 只放内存，不放 localStorage：刷新页面/重开面板都要重新验证。
- * 记住的秘钥令牌只用于请求签名，不再代表“已验证”，否则没输入秘钥也能拿到脱敏字段的真实值。
+ * 本次页面会话是否已验证过操作秘钥。
+ * 页面加载时如果已有有效的秘钥令牌（上次验证后持久化下来的），直接视为已验证；
+ * 令牌过期但记住着秘钥时，可选秘钥接口会静默续期，不再要求用户重复输入。
  */
 window.lmrSecretVerified = false;
 
@@ -111,6 +111,7 @@ function saveToken(kind, token, expireSec) {
 
 function clearToken(kind) {
     const keys = TOKEN_KEYS[kind];
+    if (kind === TOKEN_KIND.SECRET) window.lmrSecretVerified = false;
     try {
         window.localStorage.removeItem(keys.token);
         window.localStorage.removeItem(keys.exp);
@@ -126,6 +127,11 @@ function isTokenValid(kind) {
     const t = readToken(kind);
     return !!t.token && t.exp - Date.now() > API_TOKEN_MIN_LEFT;
 }
+
+// 页面加载时如果已有有效的秘钥令牌，直接视为本次已验证：
+// 令牌就是上次验证后持久化下来的凭证，换页面/刷新不应该再让用户重复验证。
+// 令牌过期但还记住着秘钥时，由可选秘钥请求静默续期（见 authFetch）。
+window.lmrSecretVerified = isTokenValid(TOKEN_KIND.SECRET);
 
 let publicTokenTask = null;
 
@@ -187,8 +193,12 @@ function ensureSecretToken(force, presetKey) {
             throw new Error((msg && msg.message) || "操作秘钥错误");
         }
         saveToken(TOKEN_KIND.SECRET, msg.data.token, msg.data.expireSec || 3600);
-        // 秘钥校验通过：本次会话内允许查看脱敏字段的真实值（刷新页面后需重新验证）
+        // 秘钥校验通过：令牌会持久化，后续页面/刷新可直接复用，不需要重复验证
         markSecretVerified();
+        // 「记住秘钥」等校验通过后再落盘，错误秘钥不会覆盖已记住的正确值
+        if (typeof window.persistPendingActionKey === "function") {
+            window.persistPendingActionKey(key);
+        }
         return msg.data.token;
     })();
     return secretTokenTask.finally(function () {
@@ -425,13 +435,31 @@ async function authFetch(url, options, authMode) {
         return res.status === 401 || res.status === 403;
     };
 
-    // 0) 可选秘钥：仅在“本次会话验证过秘钥 + 秘钥令牌有效”时静默使用，
-    //    失败不弹框，自动退回普通请求（后端会按 needDesensitize 返回脱敏数据）
+    // 0) 可选秘钥：有有效秘钥令牌就直接带；令牌过期但记住着秘钥时静默续期。
+    //    两种情况都不弹验证框，续期失败才退回普通请求（后端按 needDesensitize 返回脱敏数据）
     if (mode === API_AUTH_MODE.OPTIONAL_SECRET) {
-        if (isSecretVerified() && isTokenValid(TOKEN_KIND.SECRET)) {
-            const secret = readToken(TOKEN_KIND.SECRET).token;
+        let secret = isTokenValid(TOKEN_KIND.SECRET) ? readToken(TOKEN_KIND.SECRET).token : null;
+        if (!secret) {
+            let remembered = "";
+            try {
+                remembered = (window.localStorage && window.localStorage.getItem("actionKey")) || "";
+            } catch (e) {
+                remembered = "";
+            }
+            if (remembered) {
+                try {
+                    secret = await ensureSecretToken(false);
+                } catch (e) {
+                    secret = null;
+                }
+            }
+        }
+        if (secret) {
             const res = await exec(secret);
-            if (!needAuth(res)) return res;
+            if (!needAuth(res)) {
+                markSecretVerified();
+                return res;
+            }
             clearToken(TOKEN_KIND.SECRET);
         }
         mode = API_AUTH_MODE.NORMAL;

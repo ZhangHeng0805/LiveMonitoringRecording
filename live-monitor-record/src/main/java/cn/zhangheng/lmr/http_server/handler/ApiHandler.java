@@ -6,6 +6,7 @@ import cn.hutool.json.JSONUtil;
 import cn.zhangheng.common.cache.CacheWithOnceLoadHelper;
 import cn.zhangheng.douyin.bean.work.DouYinWork;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.httpServer.annotation.OperationLog;
 import cn.zhangheng.record.httpServer.router.AnnotationHandler;
 import cn.zhangheng.record.httpServer.router.AuthPolicy;
@@ -119,25 +120,27 @@ public class ApiHandler extends AnnotationHandler {
             JSONObject entries = JSONUtil.parseObj(room);
             entries.remove("cookie");
             entries.append("statistics", main.getMonitorMain().statistics(null, room));
-            JSONObject setting = entries.getJSONObject("setting");
+            // 房间配置在运行时已是精简的 RoomSetting，直接按字段取，避免再解析一遍 JSON
+            RoomSetting roomSetting = room.getSetting();
             Map<String, Object> settingMap = new HashMap<>();
-            String cookie = setting.getStr("cookie" + room.getPlatform().name(), "");
-            if (!cookie.isEmpty()) {
-                settingMap.put("cookie", cookie.length() > 100 ? cookie.substring(0, 100) + "......" : cookie);
+            if (roomSetting != null) {
+                String cookie = roomSetting.getCookie();
+                if (StrUtil.isNotBlank(cookie) && !"null".equalsIgnoreCase(cookie)) {
+                    settingMap.put("cookie", cookie.length() > 100 ? cookie.substring(0, 100) + "......" : cookie);
+                }
+                settingMap.put("delayIntervalSec", roomSetting.getDelayIntervalSec());
+                settingMap.put("isLoop", roomSetting.isLoop());
+                settingMap.put("openSubtitle", roomSetting.isOpenSubtitle());
+                settingMap.put("convertFlvToMp4", roomSetting.isConvertFlvToMp4());
+                settingMap.put("recordQuality", roomSetting.getRecordQuality());
             }
-            settingMap.put("delayIntervalSec",setting.getInt("delayIntervalSec"));
-            settingMap.put("isLoop",setting.getBool("isLoop"));
-            settingMap.put("openSubtitle",setting.getBool("openSubtitle"));
-            settingMap.put("convertFlvToMp4",setting.getBool("convertFlvToMp4"));
-            settingMap.put("recordQuality",setting.get("recordQuality"));
 
             settingMap.put("isAutoRecord", main.getMonitorMain().isAutoRecord());
-            String xiZhiUrl = setting.getStr("xiZhiUrl");
-            if (StrUtil.isBlank(xiZhiUrl)) {
+            if (roomSetting == null || !roomSetting.isNotice()) {
                 settingMap.put("isNotice", Boolean.FALSE);
             } else {
                 settingMap.put("isNotice", Boolean.TRUE);
-                settingMap.put("xiZhiUrl", StrUtil.replace(xiZhiUrl, 25, 50, "***"));
+                settingMap.put("xiZhiUrl", StrUtil.replace(roomSetting.getXiZhiUrl(), 25, 50, "***"));
             }
             entries.set("setting", settingMap);
             map.put("room", entries);

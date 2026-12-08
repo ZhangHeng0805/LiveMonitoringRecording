@@ -12,6 +12,25 @@ function hasSecretTokenReady() {
 }
 
 /**
+ * 操作验证弹窗里勾选的「记住秘钥」先挂起，等 /action/auth 真正校验通过后再落盘，
+ * 避免错误秘钥把已经记住的正确秘钥覆盖掉。
+ */
+window.lmrPendingActionKey = null;
+
+function persistPendingActionKey(verifiedKey) {
+    const pending = window.lmrPendingActionKey;
+    if (!pending || (verifiedKey && pending.key !== verifiedKey)) return;
+    window.lmrPendingActionKey = null;
+    try {
+        if (!window.localStorage) return;
+        if (pending.remember) window.localStorage.setItem("actionKey", pending.key);
+        else window.localStorage.removeItem("actionKey");
+    } catch (e) {
+        // 隐私模式下 localStorage 不可用，忽略
+    }
+}
+
+/**
  * 已通过验证时的二次确认：不再重复输入秘钥，只确认本次操作，防误触
  * @param actionLabel 操作描述（如“开始监听 · 房间 123”）
  * @param onSubmit 确认回调，入参为记住的秘钥（可能为空字符串）
@@ -87,6 +106,7 @@ function showActionKeyModal(onSubmit, onCancel) {
                     "bg-gray-200 text-gray-800 hover:bg-gray-300 focus:ring-gray-400",
                 onClick: () => {
                     closeModal();
+                    window.lmrPendingActionKey = null;
                     if (typeof onCancel === "function") onCancel();
                 },
             },
@@ -95,7 +115,7 @@ function showActionKeyModal(onSubmit, onCancel) {
                 className:
                     "bg-primary text-white hover:bg-primary/90 focus:ring-primary",
                 onClick: () => {
-                    let key = document.getElementById("actionKey").value;
+                    let key = document.getElementById("actionKey").value.trim();
                     let remember = document.getElementById("isRemember").checked
                     // console.log("秘钥", val);
                     if (key.length < 1) {
@@ -105,13 +125,10 @@ function showActionKeyModal(onSubmit, onCancel) {
                         return;
                     }
                     if (remember) {
-                        if (window.localStorage) {
-                            window.localStorage.setItem("actionKey", key);
-                        }
+                        // 先挂起，等 ensureSecretToken 校验通过后再写入 localStorage
+                        window.lmrPendingActionKey = {key: key, remember: true};
                     } else {
-                        if (window.localStorage) {
-                            window.localStorage.removeItem("actionKey");
-                        }
+                        window.lmrPendingActionKey = {key: key, remember: false};
                     }
                     closeModal();
                     onSubmit(key);
@@ -168,13 +185,13 @@ function requireVerified(onReady) {
 function confirmSubmitAuth(actionLabel) {
     return new Promise(function (resolve) {
         const ready = hasSecretTokenReady();
+        // 令牌失效但秘钥已记住时，直接把记住的秘钥回填到输入框：
+        // 之前这里只在 ready 分支读取 localStorage，导致“勾选记住”后仍要重新输入
         let remembered = "";
-        if (ready) {
-            try {
-                remembered = (window.localStorage && window.localStorage.getItem("actionKey")) || "";
-            } catch (e) {
-                remembered = "";
-            }
+        try {
+            remembered = ((window.localStorage && window.localStorage.getItem("actionKey")) || "").trim();
+        } catch (e) {
+            remembered = "";
         }
 
         const mask = document.createElement("div");
@@ -188,6 +205,7 @@ function confirmSubmitAuth(actionLabel) {
         const okText = ready ? "确认提交" : "验证并提交";
         const inputBlock = ready ? "" : `
             <input id="submitAuthKey" type="password" autocomplete="off" placeholder="请输入操作秘钥"
+                   value="${escapeHtml(remembered)}"
                    style="width:100%;height:36px;padding:0 10px;border:1px solid #dfe2ec;border-radius:8px;font-size:13px;outline:none;box-sizing:border-box;">
             <label style="display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px;color:#5b6172;cursor:pointer;">
               <input id="submitAuthRemember" type="checkbox" checked style="width:16px;height:16px;margin:0;">

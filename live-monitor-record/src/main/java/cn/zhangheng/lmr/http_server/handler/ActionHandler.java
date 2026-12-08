@@ -18,6 +18,7 @@ import cn.zhangheng.record.httpServer.util.JWTUtil;
 import cn.zhangheng.record.service.MonitorMain;
 import cn.zhangheng.record.service.RoomMonitor;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.enums.MonitorStatus;
 import cn.zhangheng.record.record.Recorder;
 import cn.zhangheng.lmr.FileModeMain;
@@ -576,14 +577,15 @@ public class ActionHandler extends AnnotationHandler {
                 boolean saveToFile = JSONUtil.parseObj(bodyStr).getBool("saveToFile", true);
                 RoomJson bean = JSONUtil.toBean(bodyStr, RoomJson.class);
                 Room room = monitorMain.getRoom();
-                Setting setting = room.getSetting();
+                // 房间只持有裁剪后的房间级配置，运行时设置要合并进 MonitorMain 的完整配置（告警、健康检查共用）
+                Setting setting = monitorMain.getSetting();
                 bean.convert(setting);
                 monitorMain.setAutoRecord(bean.isAutoRecord());
                 if (saveToFile) {
                     // 写回监听文件，重启后设置不丢
                     FileModeMain.updateRoomSetting(key, bean);
                 }
-                room.initSetting(setting);
+                room.setSetting(RoomSetting.from(setting, room.getPlatform()));
                 msg.setMessage(saveToFile ? "设置成功，已保存到文件!" : "设置成功，仅本次运行生效（未写入文件）!");
             } catch (Exception e) {
                 msg.setCode(1);

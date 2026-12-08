@@ -4,6 +4,7 @@ import cn.zhangheng.bilibili.bean.BiliRoom;
 import cn.zhangheng.record.service.ApplicationMain;
 import cn.zhangheng.record.service.MonitorMain;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.Setting;
 
 public class Main extends ApplicationMain<BiliRoom> {
 
@@ -13,8 +14,8 @@ public class Main extends ApplicationMain<BiliRoom> {
     }
 
     @Override
-    protected MonitorMain<BiliRoom, ?> getMonitorMain(BiliRoom room) {
-        return new BiliMain(room.getSetting());
+    protected MonitorMain<BiliRoom, ?> getMonitorMain(BiliRoom room, Setting setting) {
+        return new BiliMain(setting);
     }
 
     @Override

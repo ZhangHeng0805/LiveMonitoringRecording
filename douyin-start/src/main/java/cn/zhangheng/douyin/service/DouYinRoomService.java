@@ -1,10 +1,8 @@
 package cn.zhangheng.douyin.service;
 
-import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
+import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.service.RoomService;
 import cn.zhangheng.douyin.bean.DouYinRoom;
-
-import java.util.Objects;
 
 /**
  * @author: ZhangHeng
@@ -21,7 +19,6 @@ public class DouYinRoomService extends RoomService<DouYinRoom> {
 
     public DouYinRoomService(DouYinRoom room) {
         super(room);
-        PlaywrightBrowserFactory.setHeadless(!Objects.equals(room.getSetting().getBrowserHeadless(), Boolean.FALSE));
         this.dataService = new DouYinDataService(room);
         this.subtitleService = new DouYinSubtitleService(room);
     }
@@ -29,7 +26,14 @@ public class DouYinRoomService extends RoomService<DouYinRoom> {
 
     @Override
     protected boolean refresh(boolean force) {
-        return dataService.refresh(force);
+        long start = System.currentTimeMillis();
+        boolean ok = dataService.refresh(force);
+        // 抖音内部会吞掉接口异常，这里把这一轮新产生的失败原因补交给监听健康检查
+        String error = dataService.getLastErrorAfter(start);
+        if (error != null) {
+            markRefreshFailure(error);
+        }
+        return ok;
     }
 
     @Override
@@ -53,5 +57,15 @@ public class DouYinRoomService extends RoomService<DouYinRoom> {
     @Override
     public boolean isOpenSubtitle() {
         return subtitleService.isRunning();
+    }
+
+    @Override
+    public DanmakuHealthSnapshot danmakuHealth() {
+        return subtitleService.health();
+    }
+
+    @Override
+    public void restartDanmakuConnection() {
+        subtitleService.restartConnection();
     }
 }

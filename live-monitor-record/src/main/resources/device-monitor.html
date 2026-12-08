@@ -248,7 +248,7 @@
     </style>
     <script src="js/mainURL.js"></script>
     <script src="js/client-info.js"></script>
-    <script src="js/util.js"></script>
+    <script src="js/util.js?v=3.7.32"></script>
 </head>
 <body>
 <div class="page">
@@ -926,18 +926,18 @@
             }
             $('#keyOk').disabled = true;
             $('#keyErr').textContent = '';
-            // 记住秘钥：与其他页面一致，勾选写入 localStorage.actionKey，取消勾选则清除
             try {
-                if ($('#keyRemember').checked) {
-                    window.localStorage.setItem('actionKey', key);
-                } else {
-                    window.localStorage.removeItem('actionKey');
+                await ensureSecretToken(true, key);
+                // 校验通过后才记住秘钥，避免错误秘钥覆盖已经记住的正确值
+                try {
+                    if ($('#keyRemember').checked) {
+                        window.localStorage.setItem('actionKey', key);
+                    } else {
+                        window.localStorage.removeItem('actionKey');
+                    }
+                } catch (e) {
+                    // 隐私模式下 localStorage 不可用，忽略即可
                 }
-            } catch (e) {
-                // 隐私模式下 localStorage 不可用，忽略即可
-            }
-            try {
-                await ensureSecretToken(false, key);
                 // 令牌可能本来就是有效的（页面刷新后标记丢失），这里补一次标记，保证本次会话能取完整数据
                 if (typeof markSecretVerified === 'function') markSecretVerified();
                 closeKeyModal();

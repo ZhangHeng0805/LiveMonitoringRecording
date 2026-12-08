@@ -16,9 +16,11 @@ import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.bean.enums.MonitorStatus;
 import cn.zhangheng.record.bean.enums.RecordQuality;
 import cn.zhangheng.record.bean.enums.RunMode;
+import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.health.HealthSnapshot;
-import cn.zhangheng.record.health.RecordHealthMonitor;
-import cn.zhangheng.record.health.RecordHealthProbe;
+import cn.zhangheng.record.health.RefreshHealthSnapshot;
+import cn.zhangheng.record.health.RoomHealthMonitor;
+import cn.zhangheng.record.health.RoomHealthProbe;
 import cn.zhangheng.record.record.Recorder;
 import cn.zhangheng.record.record.RecorderTask;
 import cn.zhangheng.record.util.LogUtil;
@@ -58,6 +60,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     protected final Logger log = LoggerFactory.getLogger(getClass());
 
     protected final TrayIconUtil trayIconUtil;
+    @Getter
     protected final Setting setting;
     @Getter
     protected volatile Recorder recorder;
@@ -114,8 +117,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     private final ConcurrentLinkedDeque<Long> recordErrorTimes = new ConcurrentLinkedDeque<>();
     /** 本房间的告警出口，首次使用时按当前 Setting 创建 */
     private volatile AlertService alertService;
-    /** 本房间的录制健康探针，start 时注册、退出时注销 */
-    private volatile RecordHealthProbe healthProbe;
+    /** 本房间的健康探针，start 时注册、退出时注销 */
+    private volatile RoomHealthProbe healthProbe;
 
     public boolean getIsRunning() {
         return isRunning.get();
@@ -147,13 +150,14 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     }
 
     /**
-     * 注册录制健康探针：状态全部从内存字段读，检查线程不会碰到播放器/浏览器
+     * 注册房间健康探针：状态全部从内存字段读，检查线程不会碰到播放器/浏览器
      */
     private void registerHealthProbe() {
-        if (room == null || !setting.isRecordHealthEnabled()) {
+        if (room == null || (!setting.isRecordHealthEnabled() && !setting.isDanmakuHealthEnabled()
+                && !setting.isRefreshHealthEnabled())) {
             return;
         }
-        RecordHealthProbe probe = new RecordHealthProbe() {
+        RoomHealthProbe probe = new RoomHealthProbe() {
             @Override
             public String key() {
                 return (room.getPlatform() == null ? "" : room.getPlatform().getName()) + ":" + room.getId();
@@ -168,16 +172,21 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             public void restartRecording() {
                 restartRecordingForHealth();
             }
+
+            @Override
+            public void restartDanmaku() {
+                restartDanmakuForHealth();
+            }
         };
         healthProbe = probe;
-        RecordHealthMonitor.get().register(probe, setting);
+        RoomHealthMonitor.get().register(probe, setting);
     }
 
     private void unregisterHealthProbe() {
-        RecordHealthProbe probe = healthProbe;
+        RoomHealthProbe probe = healthProbe;
         healthProbe = null;
         if (probe != null) {
-            RecordHealthMonitor.get().unregister(probe);
+            RoomHealthMonitor.get().unregister(probe);
         }
     }
 
@@ -201,7 +210,39 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         snapshot.setLastErrorMs(lastRecordFailMs);
         snapshot.setRecentErrorCount(recentRecordErrorCount());
         snapshot.setDiskFreeBytes(recordDiskFreeBytes(current));
+        fillDanmakuSnapshot(snapshot);
+        fillRefreshSnapshot(snapshot);
         return snapshot;
+    }
+
+    /**
+     * 监听刷新统计：由 RoomService 在每次 getRoomData 后更新，这里只取快照
+     */
+    private void fillRefreshSnapshot(HealthSnapshot snapshot) {
+        M monitor = roomMonitor;
+        RefreshHealthSnapshot refresh = monitor == null ? null : monitor.refreshHealth();
+        if (refresh != null) {
+            snapshot.setRefreshHealth(refresh);
+        }
+    }
+
+    /**
+     * 弹幕连接状态：由具体平台的弹幕服务给出，取不到时按「未开启」处理，不参与告警
+     */
+    private void fillDanmakuSnapshot(HealthSnapshot snapshot) {
+        M monitor = roomMonitor;
+        DanmakuHealthSnapshot danmaku = monitor == null ? null : monitor.danmakuHealth();
+        if (danmaku == null) {
+            snapshot.setDanmakuState("未开启");
+            return;
+        }
+        snapshot.setDanmakuEnabled(danmaku.isEnabled());
+        snapshot.setDanmakuRunning(danmaku.isRunning());
+        snapshot.setDanmakuConnected(danmaku.isConnected());
+        snapshot.setDanmakuConnectedSinceMs(danmaku.getConnectedSinceMs());
+        snapshot.setDanmakuLastActiveMs(danmaku.getLastActiveMs());
+        snapshot.setDanmakuReconnectCount(danmaku.getReconnectCount());
+        snapshot.setDanmakuState(danmaku.getState());
     }
 
     /**
@@ -267,6 +308,25 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 log.warn("健康检查自动重启录制失败：{}", ThrowableUtil.getAllCauseMessage(e));
             }
         }, "record-health-restart");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /**
+     * 健康检查触发的弹幕重连：连接客户端/拉起轮询可能阻塞（要重新抓 wss、重新鉴权），
+     * 统一放后台线程做，不占用检查线程。
+     */
+    private void restartDanmakuForHealth() {
+        Thread thread = new Thread(() -> {
+            try {
+                M monitor = roomMonitor;
+                if (monitor != null && room != null && room.isLiving() && isRunning.get()) {
+                    monitor.restartDanmakuConnection();
+                }
+            } catch (Exception e) {
+                log.warn("健康检查自动重连弹幕失败：{}", ThrowableUtil.getAllCauseMessage(e));
+            }
+        }, "danmaku-health-reconnect");
         thread.setDaemon(true);
         thread.start();
     }
@@ -880,7 +940,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 setIsForceStop(true);//退出监听循环
                 notifyMonitorStop("monitor-stop-manual", "手动停止监听");
                 exit();
-                return !RunMode.FILE.equals(room.getSetting().getRunMode());//判断是否终止程序
+                return !RunMode.FILE.equals(setting.getRunMode());//判断是否终止程序
             }
 
             @Override

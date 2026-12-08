@@ -103,6 +103,8 @@
 | `notice.mail.host` / `notice.mail.to`    | 空                | 告警邮件 SMTP 与收件人，QQ 邮箱密码填授权码            |
 | `storage.enabled` / `storage.path`       | true / `data/live-storage.db` | 是否记录场次历史及 SQLite 路径             |
 | `record.health.enabled` / `record.health.intervalSec` | true / 60 | 录制健康检查开关与检查周期（秒）                |
+| `danmaku.health.enabled` / `danmaku.health.intervalSec` | true / 60 | 弹幕连接健康检查开关与检查周期（秒）              |
+| `refresh.health.enabled` / `refresh.health.intervalSec` | true / 60 | 监听刷新健康检查开关与检查周期（秒）              |
 | `Cookie.Bilibili` / `Cookie.DouYin` / `Cookie.KuaiShou` | 空                | 平台 Cookie，支持 `file:xxx.txt` 引用 |
 
 完整配置项、进阶项与房间级覆盖规则见 [README 配置说明](README.md#配置说明)。
@@ -214,6 +216,8 @@
 - **告警记录**：每条包含级别、分类、来源、推送渠道；列表支持按分类、级别筛选和按标题 / 内容 / 来源检索，正文按 Markdown 渲染（加粗、链接、列表等）。通知分为 **系统通知 / 监听通知 / 直播通知** 三类，渠道发送失败时会在渠道文本里写明原因，没配外部渠道也会以「本地日志」记录。下播告警只在本场成功发出过开播通知后触发，程序启动时房间本来未开播不会误报。
 - **配置告警**：在 `xxxr.setting` 里配 `notice.*`。每个渠道可用 `notice.<channel>.types` 选择接收 `system` / `monitor` / `live` 中的一种或多种；默认息知、微信客户端只收直播通知，其他渠道三类全收。配好后可调一次 `POST /alert/test`（需要操作秘钥换取的令牌）验证各渠道是否都能收到，测试会忽略类型过滤、发给所有已配置渠道。
 - **录制健康检查**：默认每 60 秒检查一次，覆盖启动超时、体积停滞、反复异常和磁盘不足；停滞时默认自动重启录制，每场最多 3 次、间隔 5 分钟。阈值都在 `record.health.*` 里调整。
+- **弹幕连接健康检查**：默认每 60 秒检查一次，覆盖「开了弹幕却连不上」和「连接还在但长时间没有数据（含心跳回复）」两种情况；异常时默认自动重连弹幕，每场最多 3 次、间隔 5 分钟，B 站 / 抖音重建 WebSocket，快手轮询只告警不重建。阈值都在 `danmaku.health.*` 里调整。
+- **监听刷新健康检查**：每个监听周期都会刷新直播间数据，连续失败达到 `refresh.health.failureLimit` 次、或超过 `refresh.health.stallTimeoutSec` 没有一次成功，就发告警并带上最近失败原因；恢复后再补一条恢复通知。
 
 ## 其他说明
 

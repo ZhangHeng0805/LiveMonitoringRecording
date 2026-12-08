@@ -6,6 +6,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.browser.bean.BrowserAPI;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.util.StatNumberUtil;
 import cn.zhangheng.record.WebSocketModel;
@@ -78,8 +79,8 @@ public class DouYinRoom extends Room {
     }
 
     @Override
-    public void initSetting(Setting setting) {
-        String cookie = Setting.parseCookie(setting.getCookieDouYin());
+    public void initSetting(RoomSetting setting) {
+        String cookie = Setting.parseCookie(setting.getCookie());
         if (StrUtil.isNotBlank(cookie)) {
             setCookie(cookie);
         }

@@ -5,6 +5,8 @@ import cn.zhangheng.common.jmx.JmxOperation;
 import cn.zhangheng.common.jmx.JmxRegisterUtil;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.Task;
+import cn.zhangheng.record.health.DanmakuHealthSnapshot;
+import cn.zhangheng.record.health.RefreshHealthSnapshot;
 import com.zhangheng.util.RandomUtil;
 import com.zhangheng.util.ThrowableUtil;
 import com.zhangheng.util.TimeUtil;
@@ -76,6 +78,27 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
     @JmxOperation(desc = "停止弹幕记录")
     public void stopSubtitle() {
         roomService.stopSubtitle();
+    }
+
+    /**
+     * 弹幕连接健康状态（供健康检查器读取，null 表示平台不支持或本场未开启）
+     */
+    public DanmakuHealthSnapshot danmakuHealth() {
+        return roomService.danmakuHealth();
+    }
+
+    /**
+     * 监听刷新健康统计（每次 refresh 后更新）
+     */
+    public RefreshHealthSnapshot refreshHealth() {
+        return roomService.refreshHealth();
+    }
+
+    /**
+     * 弹幕连接假死时由健康检查器触发重连
+     */
+    public void restartDanmakuConnection() {
+        roomService.restartDanmakuConnection();
     }
 
     @JmxAttribute(name = "RefreshCount", desc = "刷新次数")
