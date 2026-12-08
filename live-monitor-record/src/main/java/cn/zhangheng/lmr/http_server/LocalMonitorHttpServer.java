@@ -86,6 +86,7 @@ public class LocalMonitorHttpServer {
                 server.createContext("/DouYinVideoPares.html", new TextFileHandler("DouYinVideoPares.html", "text/html"));
                 server.createContext("/client-info-report.html", new TextFileHandler("client-info-report.html", "text/html"));
                 server.createContext("/operation-log.html", new TextFileHandler("operation-log.html", "text/html"));
+                server.createContext("/device-monitor.html", new TextFileHandler("device-monitor.html", "text/html"));
                 server.createContext("/history.html", new TextFileHandler("history.html", "text/html"));
                 server.createContext("/FLVPlayer.html", new TextFileHandler("FLVPlayer.html", "text/html"));
                 server.createContext("/img", new StreamFileHandler("/img/"));
@@ -100,6 +101,7 @@ public class LocalMonitorHttpServer {
                 server.createContext("/operation-log", new OperationLogHandler("/operation-log/", operationLogStore));
                 server.createContext("/room-recycle", new RoomRecycleHandler("/room-recycle/"));
                 server.createContext("/info", new InfoHandler("/info/"));
+                server.createContext("/device", new DeviceMonitorHandler("/device/"));
                 server.createContext("/history", new HistoryHandler("/history/"));
                 server.createContext("/alert", new AlertHandler("/alert/"));
                 server.createContext("/config", new ConfigHandler("/config/"));

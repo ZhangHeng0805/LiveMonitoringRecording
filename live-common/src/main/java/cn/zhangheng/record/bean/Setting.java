@@ -32,7 +32,7 @@ public class Setting {
      * 程序运行模式
      */
     @PropertyValue(value = "server.runMode", required = true)
-    private RunMode runMode = RunMode.COMMAND;
+    private RunMode runMode = RunMode.FILE;
     /**
      * 默认监听平台服务端口
      */
@@ -44,13 +44,13 @@ public class Setting {
      * 是否单实例运行：true 时同一目录只允许一个实例，重复启动会提示并退出；false 允许同时开多个
      */
     @JmxAttribute(desc = "单实例运行")
-    @PropertyValue("app.singleInstance")
+    @PropertyValue(value = "app.singleInstance",allowEmpty = false)
     private boolean singleInstance = true;
 
     /**
      * api接口会话有效期
      */
-    @PropertyValue(value = "server.api.expireSec")
+    @PropertyValue(value = "server.api.expireSec",allowEmpty = false)
     private long apiExpireSec = Constant.apiExpireSec;
 
     /**
@@ -58,7 +58,7 @@ public class Setting {
      * 关闭后普通接口也必须先用操作秘钥换秘钥令牌才能访问
      */
     @JmxAttribute(desc = "允许公开获取普通令牌")
-    @PropertyValue("server.auth.publicTokenEnabled")
+    @PropertyValue(value = "server.auth.publicTokenEnabled",allowEmpty = false)
     private boolean publicTokenEnabled = true;
 
     /**
@@ -66,7 +66,7 @@ public class Setting {
      * 普通令牌由公开接口签发，只覆盖只读接口，短有效期可降低泄露风险
      */
     @JmxAttribute(desc = "普通令牌有效期（秒）")
-    @PropertyValue("server.auth.publicTokenExpireSec")
+    @PropertyValue(value = "server.auth.publicTokenExpireSec",allowEmpty = false)
     private long publicTokenExpireSec = Constant.publicTokenExpireSec;
 
     /**
@@ -102,7 +102,7 @@ public class Setting {
      * 微信搜索面板第一项是「搜一搜」，默认 1 表示按一次下方向键跳到第一个联系人；
      * 不同微信版本条目数可能不同，可在此微调。
      */
-    @PropertyValue(value = "notice.weChat.searchSkip", regex = "^[0-5]$", regexMessage = "只能是 0-5 的整数")
+    @PropertyValue(value = "notice.weChat.searchSkip", regex = "^[0-9]$", regexMessage = "只能是 0-9 的整数")
     private int weChatSearchSkip = 1;
     /**
      * 息知通知地址
@@ -128,7 +128,7 @@ public class Setting {
     /**
      * ffmpeg工具的路径
      */
-    @PropertyValue("record.ffmpegPath")
+    @PropertyValue(value = "record.ffmpegPath",allowEmpty = false)
     private String ffmpegPath = Constant.FFmpegExePath;
     /**
      * 录制画质：最高 / 中等 / 最低。
@@ -163,6 +163,15 @@ public class Setting {
     private boolean openSubtitle;
 
     /**
+     * 录制文件存储目录（录制视频、监听日志都放在这里）。
+     * 默认「【星曦向荣】直播监听工具」；相对路径基于程序目录，也可填绝对路径（如 D:/直播录屏）。
+     * 修改后新录制的文件写到新目录，已有录制文件不会被迁移。
+     */
+    @JmxAttribute(desc = "录制文件存储目录")
+    @PropertyValue(value = "record.saveDir", allowEmpty = false)
+    private String recordSaveDir = Constant.Application;
+
+    /**
      * 是否隐藏监听浏览器，默认隐藏
      */
     @PropertyValue("monitor.browser.headless")
@@ -173,7 +182,7 @@ public class Setting {
      * 避免长时间运行后上下文、临时文件和页面状态累积。
      */
     @JmxAttribute(desc = "浏览器每日低峰重启")
-    @PropertyValue("monitor.browser.dailyRestartEnabled")
+    @PropertyValue(value = "monitor.browser.dailyRestartEnabled",allowEmpty = false)
     private boolean browserDailyRestartEnabled = true;
 
     /**
@@ -286,21 +295,21 @@ public class Setting {
      * 关闭后历史页为空，录制与监听行为不受影响
      */
     @JmxAttribute(desc = "开启场次与指标存储")
-    @PropertyValue("storage.enabled")
+    @PropertyValue(value = "storage.enabled",allowEmpty = false)
     private boolean storageEnabled = true;
 
     /**
      * SQLite 数据库文件路径，相对路径按程序工作目录解析
      */
     @JmxAttribute(desc = "场次存储数据库路径")
-    @PropertyValue("storage.path")
+    @PropertyValue(value = "storage.path",allowEmpty = false)
     private String storagePath = "data/live-storage.db";
 
     /**
      * 指标采样最小间隔（秒）。监听周期可能短至 10 秒，这里节流避免把库写爆
      */
     @JmxAttribute(desc = "指标采样间隔（秒）")
-    @PropertyValue("storage.sampleIntervalSec")
+    @PropertyValue(value = "storage.sampleIntervalSec",allowEmpty = false)
     private int storageSampleIntervalSec = 30;
 
     /**
@@ -354,28 +363,28 @@ public class Setting {
      * 支持逗号分隔多选；留空使用默认值。
      * 默认：息知、微信客户端只收 live，其余渠道 system,monitor,live 全收。
      */
-    @PropertyValue("notice.xiZhi.types")
+    @PropertyValue(value = "notice.xiZhi.types",allowEmpty = false)
     private String xizhiNoticeTypes = "live";
 
-    @PropertyValue("notice.weChat.types")
+    @PropertyValue(value = "notice.weChat.types",allowEmpty = false)
     private String wechatNoticeTypes = "live";
 
-    @PropertyValue("notice.wecom.types")
+    @PropertyValue(value = "notice.wecom.types",allowEmpty = false)
     private String wecomNoticeTypes = "system,monitor,live";
 
-    @PropertyValue("notice.dingtalk.types")
+    @PropertyValue(value = "notice.dingtalk.types",allowEmpty = false)
     private String dingtalkNoticeTypes = "system,monitor,live";
 
-    @PropertyValue("notice.feishu.types")
+    @PropertyValue(value = "notice.feishu.types",allowEmpty = false)
     private String feishuNoticeTypes = "system,monitor,live";
 
-    @PropertyValue("notice.webhook.types")
+    @PropertyValue(value = "notice.webhook.types",allowEmpty = false)
     private String webhookNoticeTypes = "system,monitor,live";
 
-    @PropertyValue("notice.bark.types")
+    @PropertyValue(value = "notice.bark.types",allowEmpty = false)
     private String barkNoticeTypes = "system,monitor,live";
 
-    @PropertyValue("notice.mail.types")
+    @PropertyValue(value = "notice.mail.types",allowEmpty = false)
     private String mailNoticeTypes = "system,monitor,live";
 
     /**
@@ -426,36 +435,36 @@ public class Setting {
     private String webhookToken;
 
     @JmxAttribute(desc = "告警邮件 SMTP 服务器")
-    @PropertyValue("notice.mail.host")
+    @PropertyValue(value = "notice.mail.host")
     private String mailHost;
 
     @JmxAttribute(desc = "告警邮件 SMTP 端口")
-    @PropertyValue("notice.mail.port")
+    @PropertyValue(value = "notice.mail.port",allowEmpty = false)
     private int mailPort = 465;
 
     /**
      * SMTP 是否使用 SSL（465 端口一般开，587 端口一般用 STARTTLS 关掉此项）
      */
-    @PropertyValue("notice.mail.ssl")
+    @PropertyValue(value = "notice.mail.ssl",allowEmpty = false)
     private boolean mailSsl = true;
 
-    @PropertyValue("notice.mail.username")
+    @PropertyValue(value = "notice.mail.username",allowEmpty = false)
     private String mailUsername;
 
-    @PropertyValue("notice.mail.password")
+    @PropertyValue(value = "notice.mail.password",allowEmpty = false)
     private String mailPassword;
 
     /**
      * 发件人，留空时用 username
      */
-    @PropertyValue("notice.mail.from")
+    @PropertyValue(value = "notice.mail.from",allowEmpty = false)
     private String mailFrom;
 
     /**
      * 收件人，多个用逗号分隔
      */
     @JmxAttribute(desc = "告警邮件收件人（逗号分隔）")
-    @PropertyValue("notice.mail.to")
+    @PropertyValue(value = "notice.mail.to")
     private String mailTo;
 
     // ---------------------------------------------------------------- 录制健康检查
@@ -478,47 +487,47 @@ public class Setting {
      * 开播后录制器迟迟没建起来的判定时长（秒）
      */
     @JmxAttribute(desc = "录制启动超时（秒）")
-    @PropertyValue("record.health.startupTimeoutSec")
+    @PropertyValue(value = "record.health.startupTimeoutSec",allowEmpty = false)
     private int recordHealthStartupTimeoutSec = 180;
 
     /**
      * 录制体积在这段时间内没有增长，判定为停滞（秒）
      */
     @JmxAttribute(desc = "录制停滞判定窗口（秒）")
-    @PropertyValue("record.health.stallWindowSec")
+    @PropertyValue(value = "record.health.stallWindowSec",allowEmpty = false)
     private int recordHealthStallWindowSec = 180;
 
     /**
      * 判定增长的最小字节数：小于该增量视为没在写盘
      */
-    @PropertyValue("record.health.stallMinBytes")
+    @PropertyValue(value = "record.health.stallMinBytes",allowEmpty = false)
     private long recordHealthStallMinBytes = 65536L;
 
     /**
      * 停滞时是否自动重启录制（先停再走原来的启动流程，保持画质与文件命名逻辑不变）
      */
     @JmxAttribute(desc = "录制停滞时自动重启")
-    @PropertyValue("record.health.autoRestart")
+    @PropertyValue(value = "record.health.autoRestart",allowEmpty = false)
     private boolean recordHealthAutoRestart = true;
 
     /**
      * 录制目录剩余空间低于该值（GB）时告警，低于 1GB 升级为 ERROR
      */
     @JmxAttribute(desc = "录制盘剩余空间告警阈值（GB）")
-    @PropertyValue("record.health.diskFreeGb")
+    @PropertyValue(value = "record.health.diskFreeGb",allowEmpty = false)
     private int recordHealthDiskFreeGb = 5;
 
     /**
      * 一段时间内录制异常次数达到该值，判定为异常循环
      */
     @JmxAttribute(desc = "录制异常次数阈值")
-    @PropertyValue("record.health.errorLimit")
+    @PropertyValue(value = "record.health.errorLimit",allowEmpty = false)
     private int recordHealthErrorLimit = 3;
 
     /**
      * 统计录制异常次数的时间窗口（秒）
      */
-    @PropertyValue("record.health.errorWindowSec")
+    @PropertyValue(value = "record.health.errorWindowSec",allowEmpty = false)
     private int recordHealthErrorWindowSec = 600;
 
 }

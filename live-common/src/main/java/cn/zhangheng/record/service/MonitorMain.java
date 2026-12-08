@@ -237,6 +237,10 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 dir = new File(current.getSaveFilePath()).getParentFile();
             }
             if (dir == null || !dir.exists()) {
+                // 还没产生录制文件时，用配置的录制根目录判断空间，而不是程序目录
+                dir = RoomUtils.getRecordRoot().toFile();
+            }
+            if (!dir.exists()) {
                 dir = new File(System.getProperty("user.dir"));
             }
             return dir.getUsableSpace();
@@ -883,7 +887,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             public void iconClick(ActionEvent e) {
                 if (recorder == null || recorder.getSaveFilePath() == null) {
                     String home = System.getProperty("user.dir");
-                    Path path = Paths.get(home, RoomUtils.getBasePathStr(room));
+                    // getBasePathStr 现在返回绝对路径，不能再和 user.dir 拼接
+                    Path path = Paths.get(RoomUtils.getBasePathStr(room));
                     if (Files.exists(path)) {
                         openDirectory(path.toString());
                     } else {

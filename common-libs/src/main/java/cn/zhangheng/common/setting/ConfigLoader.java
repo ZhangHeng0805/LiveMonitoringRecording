@@ -109,6 +109,11 @@ public class ConfigLoader {
                 String propertyKey = propertyValue.value();
                 String propertyValueStr = properties.getProperty(propertyKey);
                 if (propertyValueStr == null || propertyValueStr.trim().isEmpty()) {
+                    // 配置项存在但值为空白：默认跳过、保留字段默认值；标记为非空的字段直接报错
+                    if (propertyValueStr != null && !propertyValue.allowEmpty()) {
+                        throw new IllegalArgumentException(StrUtil.format("{} 中字段 {}[{}] 不允许为空值，请填写内容或删除该配置项以使用默认值",
+                                clazz.getName(), field.getName(), propertyKey));
+                    }
                     if (propertyValue.required()) {
                         throw new IllegalArgumentException(StrUtil.format("{} 中字段 {}[{}] 为必填项!", clazz.getName(), field.getName(), propertyKey));
                     }

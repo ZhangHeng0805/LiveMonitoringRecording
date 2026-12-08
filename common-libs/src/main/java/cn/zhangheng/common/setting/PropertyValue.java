@@ -34,4 +34,12 @@ public @interface PropertyValue {
      * 是否必须（配置不存在时抛出异常）
      */
     boolean required() default false;
+
+    /**
+     * 配置值是否允许为空，默认 true。
+     * 设为 false 时，配置项存在但值为空白（如 {@code record.saveDir=}）会直接抛出异常，
+     * 不会静默跳过而落回字段默认值，便于在保存配置阶段就发现空值问题。
+     * 配置项整个不存在时仍按默认值处理，只有显式写了空值才校验。
+     */
+    boolean allowEmpty() default true;
 }

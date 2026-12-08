@@ -810,6 +810,7 @@
                 <button class="btn" id="btnFull">加载全量</button>
                 <button class="btn" id="btnRefresh">刷新</button>
                 <button class="btn" id="btnOperationLog">操作日志</button>
+                <button class="btn" id="btnDeviceMonitor">设备监控</button>
             </div>
         </div>
     </header>
@@ -1792,6 +1793,10 @@
         $('#btnOperationLog').onclick = () => {
             const root = new URLSearchParams(location.search).get('root');
             location.href = 'operation-log.html' + (root ? '?root=' + encodeURIComponent(root) : '');
+        };
+        $('#btnDeviceMonitor').onclick = () => {
+            const root = new URLSearchParams(location.search).get('root');
+            location.href = 'device-monitor.html' + (root ? '?root=' + encodeURIComponent(root) : '');
         };
         fullBtn.onclick = () => {
             limit = limit === 0 ? PAGE_LIMIT : 0;

@@ -460,17 +460,24 @@ public class FileModeMain {
             RoomJson bean = JSONUtil.toBean(json, RoomJson.class);
             String basePathStr = RoomUtils.getBasePathStr(room);
             String savePath = bean.getSavePath();
-            if (savePath != null && !basePathStr.equals(savePath)) {
-                Path newPath = Paths.get(basePathStr);
-                Path oldPath = Paths.get(savePath);
-                try {
-                    Files.move(oldPath, newPath);
-                } catch (IOException e) {
-                    log.error("文件夹重命名失败!");
+            // 统一转绝对路径再比较：旧配置存的是相对路径，直接比较字符串会误判成“改名”，
+            // 升级后会白白移动一次目录
+            Path newPath = Paths.get(basePathStr).toAbsolutePath().normalize();
+            Path oldPath = StrUtil.isBlank(savePath) ? null : Paths.get(savePath).toAbsolutePath().normalize();
+            if (oldPath != null && !newPath.equals(oldPath) && Files.exists(oldPath)) {
+                if (String.valueOf(oldPath.getRoot()).equals(String.valueOf(newPath.getRoot()))) {
+                    try {
+                        Files.move(oldPath, newPath);
+                    } catch (IOException e) {
+                        log.error("文件夹重命名失败!");
+                    }
+                } else {
+                    // 录制目录换到别的盘时不搬历史文件，避免开机时大文件跨盘复制
+                    log.warn("录制目录已变更到其它磁盘，保留原目录不迁移：{} -> {}", oldPath, newPath);
                 }
             }
             bean.setName(room.getNickname());
-            bean.setSavePath(basePathStr);
+            bean.setSavePath(newPath.toString());
             FileUtil.writeString(JSONUtil.toJsonPrettyStr(bean), file, StandardCharsets.UTF_8);//修改重写
         }
         if (runCount.get() < 1) {

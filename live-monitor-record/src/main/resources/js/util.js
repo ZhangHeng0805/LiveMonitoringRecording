@@ -247,6 +247,7 @@ const API_AUTH_RULES = [
     // 普通接口，但携带秘钥令牌时后端返回未脱敏数据；未验证/令牌过期则保持脱敏
     {match: "info/browser", mode: API_AUTH_MODE.OPTIONAL_SECRET},
     {match: "info/cpolar", mode: API_AUTH_MODE.OPTIONAL_SECRET},
+    {match: "device/", mode: API_AUTH_MODE.OPTIONAL_SECRET},         // 设备监控：验证秘钥给完整信息，否则路径/主机名等脱敏
     {match: "action/refresh", mode: API_AUTH_MODE.NORMAL},
     {match: "action/parseDouYinLink", mode: API_AUTH_MODE.NORMAL},
     // {match: "fileRes/", mode: API_AUTH_MODE.PRIVATE},                // 录制文件下载

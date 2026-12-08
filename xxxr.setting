@@ -95,6 +95,8 @@ activation.trialDays=7
 record.isLoop=true
 #是否开启弹幕记录
 record.openSubtitle=true
+#录制文件存储目录：录制视频、监听日志都写在这里；相对路径基于程序目录，也可填绝对路径（如 D:/直播录屏，请用 / 分隔）
+record.saveDir=【星曦向荣】直播监听工具
 #监听间隔时长（秒）
 monitor.delayIntervalSec=30
 #是否把每场直播的开播时间、在线人数曲线、录制产物写入本地 SQLite（历史数据页）

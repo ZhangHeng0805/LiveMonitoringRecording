@@ -1,0 +1,981 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <link rel="icon" href="img/favicon.ico" type="image/x-icon"/>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>【星曦向荣】设备监控</title>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --primary-soft: #eef0ff;
+            --text: #1f2330;
+            --text-2: #5b6172;
+            --line: #e9ebf2;
+            --bg: #f4f5f9;
+            --card: #fff;
+            --ok: #22c1a4;
+            --ok-soft: #e9faf6;
+            --warn: #f5a524;
+            --warn-soft: #fff7e8;
+            --err: #ef4444;
+            --err-soft: #fef2f2;
+        }
+
+        * { box-sizing: border-box; }
+
+        html, body { max-width: 100%; overflow-x: hidden; }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        }
+
+        .page { max-width: 1180px; margin: 0 auto; padding: 22px 18px 40px; }
+
+        .hd {
+            display: flex; align-items: flex-start; justify-content: space-between;
+            gap: 16px; flex-wrap: wrap; margin-bottom: 16px;
+        }
+
+        .hd h1 { margin: 0; font-size: 22px; letter-spacing: .2px; }
+        .hd p { margin: 4px 0 0; color: var(--text-2); font-size: 13px; }
+
+        .meta { text-align: right; font-size: 12px; color: var(--text-2); line-height: 1.7; }
+
+        .badge {
+            display: inline-block; padding: 1px 8px; border-radius: 999px;
+            background: var(--primary-soft); color: var(--primary); font-size: 12px;
+        }
+
+        .toolbar {
+            display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+            margin-top: 6px; justify-content: flex-end;
+        }
+
+        .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+        .status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-2); }
+        .status.live .dot { background: var(--ok); }
+        .status.snap .dot { background: var(--warn); }
+        .status.err .dot { background: var(--err); }
+
+        .btn {
+            height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid #dfe2ec;
+            background: #fff; color: var(--text); font-size: 12.5px; cursor: pointer;
+            transition: border-color .15s, color .15s, background .15s;
+        }
+        .btn:hover { border-color: var(--primary); color: var(--primary); }
+        .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+        .btn.primary:hover { background: #5458e8; color: #fff; }
+        .btn[disabled] { opacity: .5; cursor: default; }
+
+        .chk { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+        .chk input[type="checkbox"] { width: 14px; height: 14px; margin: 0; flex: none; accent-color: var(--primary); }
+
+        select.sel {
+            height: 30px; border: 1px solid #dfe2ec; border-radius: 8px; background: #fff;
+            padding: 0 6px; font-size: 12px; color: var(--text-2); outline: none; cursor: pointer;
+        }
+        select.sel:focus { border-color: var(--primary); }
+
+        .banner {
+            margin: 0 0 14px; padding: 10px 14px; border: 1px solid #f6d5d5;
+            background: #fef2f2; color: #b42318; border-radius: 10px; font-size: 13px; line-height: 1.6;
+        }
+        .banner.info { border-color: #d6e2fb; background: #f1f6ff; color: #1d4ed8; }
+        .banner[hidden] { display: none; }
+        .badge.warn { background: #fff4e5; color: #b45309; }
+
+        .modal-mask {
+            position: fixed; inset: 0; z-index: 60; padding: 16px;
+            background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center;
+        }
+        .modal-mask[hidden] { display: none; }
+        .modal-box {
+            width: 100%; max-width: 360px; background: #fff; border-radius: 14px; padding: 20px;
+            box-shadow: 0 20px 45px rgba(15, 23, 42, .22);
+        }
+        .modal-box h3 { margin: 0 0 8px; font-size: 16px; }
+        .modal-box p { margin: 0 0 12px; font-size: 12.5px; color: var(--text-2); line-height: 1.6; }
+        .modal-box input {
+            width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px;
+            border: 1px solid #dfe2ec; border-radius: 8px; font-size: 13px; outline: none;
+        }
+        .modal-box input:focus { border-color: var(--primary); }
+        .fld-label { display: block; margin-bottom: 4px; font-size: 12.5px; color: var(--text-2); }
+        .chk.remember { margin: 10px 0 2px; }
+        .modal-err { min-height: 16px; margin-top: 8px; color: var(--err); font-size: 12px; }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+        .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+        .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+        .kpi b { display: block; font-size: 21px; line-height: 1.2; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .kpi span { display: block; font-size: 12px; color: var(--text-2); }
+        .kpi em { display: block; margin-top: 3px; font-style: normal; font-size: 11px; color: #9aa0ae; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .kpi.accent b { color: var(--primary); }
+        .kpi.ok b { color: var(--ok); }
+        .kpi.warn b { color: var(--warn); }
+        .kpi.err b { color: var(--err); }
+
+        .grid {
+            display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 12px; margin-bottom: 12px; align-items: start;
+        }
+
+        .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+        .card h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+        .card h3 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+        .card h3 .tip { margin-left: auto; font-size: 11px; font-weight: 400; color: #9aa0ae; }
+        .span2 { grid-column: span 2; }
+        .span3 { grid-column: span 3; }
+        .hint { font-size: 12px; color: var(--text-2); margin-top: 8px; }
+
+        .kv { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 7px 10px; font-size: 12.5px; }
+        .kv .k { color: var(--text-2); }
+        .kv .v { color: var(--text); overflow-wrap: anywhere; }
+        .kv .full { grid-column: 1 / -1; }
+
+        .bar-wrap { margin-top: 10px; }
+        .bar-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--text-2); }
+        .bar-top b { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+        .bar { height: 9px; border-radius: 6px; background: #f0f1f6; overflow: hidden; margin-top: 5px; }
+        .bar i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--primary), #8b8ff5); transition: width .35s; }
+        .bar.ok i { background: linear-gradient(90deg, #1fbfa3, #45d6bb); }
+        .bar.warn i { background: linear-gradient(90deg, #f0a020, #f7c05a); }
+        .bar.err i { background: linear-gradient(90deg, #e5484d, #f37b7f); }
+
+        .trend { display: block; width: 100%; height: 48px; margin-top: 10px; }
+        .trend-note { display: flex; justify-content: space-between; font-size: 11px; color: #9aa0ae; }
+
+        .disk-hero { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+        .disk-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+        .disk-box .t { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; }
+        .disk-box .t .tag { margin-left: auto; }
+        .disk-box .p { font-size: 11.5px; color: #9aa0ae; margin: 5px 0 10px; overflow-wrap: anywhere; }
+        .disk-box .num { font-size: 24px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+        .disk-box .num small { font-size: 12px; font-weight: 400; color: var(--text-2); margin-left: 6px; }
+        .disk-box .sub { font-size: 11.5px; color: var(--text-2); margin-top: 4px; }
+
+        /* 项目目录所在磁盘：同一块盘的目录合并到一张卡 */
+        .disk-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; align-items: start; }
+        .disk-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+        .disk-card .t { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; }
+        .disk-card .tags { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+        .disk-card .vol { font-size: 11.5px; color: #9aa0ae; margin: 5px 0 10px; }
+        .disk-card .num { font-size: 24px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+        .disk-card .num small { font-size: 12px; font-weight: 400; color: var(--text-2); margin-left: 6px; }
+        .disk-card .sub { font-size: 11.5px; color: var(--text-2); margin-top: 4px; }
+        .disk-card .dirs { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #eceef5; display: grid; gap: 6px; }
+        .disk-card .dir { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; font-size: 11.5px; }
+        .disk-card .dir b { font-weight: 500; color: var(--text); }
+        .disk-card .dir .p { color: var(--text-2); overflow-wrap: anywhere; }
+        .disk-card .dir .p.missing { color: var(--err); }
+
+        .tag { display: inline-block; padding: 0 7px; border-radius: 5px; background: #f2f3f8; color: var(--text-2); font-size: 11px; }
+        .tag.blue { background: var(--primary-soft); color: var(--primary); }
+        .tag.ok { background: var(--ok-soft); color: #128a75; }
+        .tag.warn { background: var(--warn-soft); color: #a86800; }
+        .tag.err { background: var(--err-soft); color: #c02626; }
+
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .tbl-scroll { overflow-x: auto; }
+        .disk-table .col-root { width: 110px; }
+        .disk-table .col-num { width: 92px; }
+        .props-table .col-key { width: 180px; }
+        thead th { text-align: left; color: var(--text-2); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+        tbody td { padding: 6px 8px; border-bottom: 1px solid #f3f4f8; overflow-wrap: anywhere; }
+        tbody td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+        .pool { display: flex; flex-direction: column; gap: 10px; }
+        .pool-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: 12px; }
+        .pool-row .nm { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pool-row .nm i { display: block; font-style: normal; font-size: 10.5px; color: #9aa0ae; }
+        .pool-row .fill { height: 8px; border-radius: 5px; background: #f0f1f6; overflow: hidden; }
+        .pool-row .fill b { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, var(--primary), #8b8ff5); }
+        .pool-row .num { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+        .gc-row { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 7px 0; border-bottom: 1px dashed #f1f2f7; }
+        .gc-row:last-child { border-bottom: 0; }
+        .gc-row .nm { flex: 1; color: var(--text); }
+        .gc-row .nm i { font-style: normal; display: block; font-size: 10.5px; color: #9aa0ae; }
+        .gc-row .v { font-variant-numeric: tabular-nums; color: var(--text-2); }
+
+        .args {
+            margin: 8px 0 0; padding: 8px 10px; background: #f7f8fc; border-radius: 8px; color: #3c4152;
+            font: 11px/1.6 "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-all;
+            max-height: 96px; overflow: auto;
+        }
+
+        .nic { border-bottom: 1px dashed #f1f2f7; padding: 8px 0; }
+        .nic:last-child { border-bottom: 0; }
+        .nic .top { display: flex; align-items: center; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
+        .nic .top b { font-weight: 600; }
+        .nic .top .tag { margin-left: auto; }
+        .nic .addr { margin-top: 4px; font-size: 11.5px; color: var(--text-2); overflow-wrap: anywhere; }
+
+        .empty { padding: 18px 6px; text-align: center; color: #9aa0ae; font-size: 12.5px; }
+
+        @media (max-width: 900px) {
+            .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            .grid { grid-template-columns: 1fr; }
+            .span2, .span3 { grid-column: auto; }
+            .disk-hero { grid-template-columns: 1fr; }
+            .disk-groups { grid-template-columns: 1fr; }
+        }
+
+        @media (max-width: 620px) {
+            .page { padding: 16px 12px 28px; }
+            .hd { gap: 10px; }
+            .hd h1 { font-size: 19px; }
+            .meta { text-align: left; }
+            .toolbar { justify-content: flex-start; }
+            .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+            .kpi { padding: 10px 12px; }
+            .kpi b { font-size: 18px; }
+            .kv { grid-template-columns: 88px minmax(0, 1fr); }
+            .pool-row { grid-template-columns: 104px minmax(0, 1fr) auto; }
+            .disk-box .num { font-size: 21px; }
+            .disk-card .num { font-size: 21px; }
+            .disk-card .dir { grid-template-columns: 1fr; gap: 2px; }
+            .disk-card .dir b { font-size: 11px; }
+            .disk-table .col-root { width: 78px; }
+            .disk-table .col-num { width: 68px; font-size: 11px; }
+            .props-table .col-key { width: 96px; }
+            .hide-sm { display: none; }
+        }
+    </style>
+    <script src="js/mainURL.js"></script>
+    <script src="js/client-info.js"></script>
+    <script src="js/util.js"></script>
+</head>
+<body>
+<div class="page">
+    <header class="hd">
+        <div>
+            <h1>设备监控</h1>
+            <p>运行主机 · JVM · CPU · 内存 · 磁盘 · 网络 <span class="badge" id="liveBadge">实时</span></p>
+        </div>
+        <div class="meta">
+            <div><span class="badge" id="hostName">—</span><span class="badge warn" id="maskBadge" hidden>脱敏</span></div>
+            <div id="osInfo">—</div>
+            <div id="updTime">—</div>
+            <div class="toolbar">
+                <span class="status" id="status"><span class="dot"></span><span id="statusText">加载中…</span></span>
+                <label class="chk"><input type="checkbox" id="autoRefresh" checked>自动刷新</label>
+                <select class="sel" id="interval">
+                    <option value="3000">3 秒</option>
+                    <option value="5000" selected>5 秒</option>
+                    <option value="10000">10 秒</option>
+                    <option value="30000">30 秒</option>
+                </select>
+                <button class="btn primary" id="btnRefresh">刷新</button>
+                <button class="btn" id="btnVerify" hidden>验证秘钥</button>
+                <button class="btn" id="btnOperationLog">操作日志</button>
+                <button class="btn" id="btnHome">首页</button>
+            </div>
+        </div>
+    </header>
+
+    <div class="banner" id="banner" hidden></div>
+
+    <section class="kpis" id="kpis"></section>
+
+    <section class="grid">
+        <div class="card">
+            <h3><i class="dot"></i>CPU</h3>
+            <div class="kv">
+                <div class="k">型号</div>
+                <div class="v" id="cpuModel">—</div>
+                <div class="k">逻辑核心</div>
+                <div class="v" id="cpuCores">—</div>
+                <div class="k">平均负载</div>
+                <div class="v" id="cpuLoadAvg">—</div>
+                <div class="k">进程 CPU 时间</div>
+                <div class="v" id="cpuTime">—</div>
+            </div>
+            <div class="bar-wrap">
+                <div class="bar-top"><span>系统占用</span><b id="cpuSys">—</b></div>
+                <div class="bar" id="cpuSysBar"><i style="width:0"></i></div>
+            </div>
+            <div class="bar-wrap">
+                <div class="bar-top"><span>本进程占用</span><b id="cpuProc">—</b></div>
+                <div class="bar" id="cpuProcBar"><i style="width:0"></i></div>
+            </div>
+            <canvas class="trend" id="cpuTrend"></canvas>
+            <div class="trend-note"><span>最近 2 分钟</span><span id="cpuTrendText">—</span></div>
+        </div>
+
+        <div class="card">
+            <h3><i class="dot"></i>物理内存</h3>
+            <div class="kv">
+                <div class="k">总内存</div>
+                <div class="v" id="memTotal">—</div>
+                <div class="k">已用</div>
+                <div class="v" id="memUsed">—</div>
+                <div class="k">可用</div>
+                <div class="v" id="memFree">—</div>
+                <div class="k">交换区</div>
+                <div class="v" id="swapInfo">—</div>
+                <div class="k">提交虚拟内存</div>
+                <div class="v" id="memVirtual">—</div>
+            </div>
+            <div class="bar-wrap">
+                <div class="bar-top"><span>物理内存占用</span><b id="memPct">—</b></div>
+                <div class="bar" id="memBar"><i style="width:0"></i></div>
+            </div>
+            <div class="hint">系统报告的“可用”不含已被系统缓存占用的部分，任务管理器看到的内存占比可能与此略有差异。</div>
+        </div>
+
+        <div class="card">
+            <h3><i class="dot"></i>JVM 堆 / 非堆</h3>
+            <div class="kv">
+                <div class="k">堆</div>
+                <div class="v" id="heapText">—</div>
+                <div class="k">非堆</div>
+                <div class="v" id="nonHeapText">—</div>
+                <div class="k">已提交 / 上限</div>
+                <div class="v" id="heapCommitText">—</div>
+            </div>
+            <div class="bar-wrap">
+                <div class="bar-top"><span>堆占用</span><b id="heapPct">—</b></div>
+                <div class="bar" id="heapBar"><i style="width:0"></i></div>
+            </div>
+            <canvas class="trend" id="heapTrend"></canvas>
+            <div class="trend-note"><span>堆占用趋势</span><span id="heapTrendText">—</span></div>
+        </div>
+
+        <div class="card span3">
+            <h3><i class="dot"></i>磁盘 <span class="tip">按项目目录所在磁盘合并展示，红色为低于录制告警阈值</span></h3>
+            <div class="disk-groups" id="diskGroups"></div>
+            <div style="margin-top:12px" class="tbl-scroll">
+                <table class="disk-table">
+                    <thead>
+                    <tr>
+                        <th class="col-root">磁盘卷</th>
+                        <th style="width:90px" class="hide-sm">类型</th>
+                        <th>使用率</th>
+                        <th class="col-num">总量</th>
+                        <th class="col-num hide-sm">已用</th>
+                        <th class="col-num">可用</th>
+                    </tr>
+                    </thead>
+                    <tbody id="diskRows"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card span2">
+            <h3><i class="dot"></i>JVM 内存池</h3>
+            <div class="pool" id="pools"></div>
+        </div>
+
+        <div class="card">
+            <h3><i class="dot"></i>线程 / 类加载</h3>
+            <div class="kv">
+                <div class="k">活动线程</div>
+                <div class="v" id="threadCount">—</div>
+                <div class="k">峰值线程</div>
+                <div class="v" id="threadPeak">—</div>
+                <div class="k">守护线程</div>
+                <div class="v" id="threadDaemon">—</div>
+                <div class="k">累计创建</div>
+                <div class="v" id="threadStarted">—</div>
+                <div class="k">死锁线程</div>
+                <div class="v" id="threadDeadlock">—</div>
+                <div class="k">已加载类</div>
+                <div class="v" id="classLoaded">—</div>
+                <div class="k">累计加载 / 卸载</div>
+                <div class="v" id="classTotal">—</div>
+            </div>
+        </div>
+
+        <div class="card span2">
+            <h3><i class="dot"></i>垃圾回收 <span class="tip" id="gcTotal">—</span></h3>
+            <div id="gcList"></div>
+        </div>
+
+        <div class="card">
+            <h3><i class="dot"></i>JVM 运行时</h3>
+            <div class="kv">
+                <div class="k">进程 PID</div>
+                <div class="v" id="jvmPid">—</div>
+                <div class="k">运行时长</div>
+                <div class="v" id="jvmUptime">—</div>
+                <div class="k">启动时间</div>
+                <div class="v" id="jvmStart">—</div>
+                <div class="k">虚拟机</div>
+                <div class="v" id="jvmVm">—</div>
+                <div class="k">版本</div>
+                <div class="v" id="jvmVersion">—</div>
+                <div class="k">运行目录</div>
+                <div class="v" id="jvmDir">—</div>
+            </div>
+            <pre class="args" id="jvmArgs">—</pre>
+        </div>
+
+        <div class="card span3">
+            <h3><i class="dot"></i>网络 <span class="tip">含回环与虚拟网卡</span></h3>
+            <div id="nics"></div>
+        </div>
+
+        <div class="card span3">
+            <h3><i class="dot"></i>系统属性</h3>
+            <div class="tbl-scroll">
+                <table class="props-table">
+                    <thead><tr><th class="col-key">键</th><th>值</th></tr></thead>
+                    <tbody id="propRows"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <div class="hint" id="footerNote">接口：<span id="apiPath">device/status</span> · 数据来自 JVM 管理 API 与操作系统卷信息</div>
+</div>
+
+<div class="modal-mask" id="keyModal" hidden>
+    <div class="modal-box">
+        <h3>操作验证</h3>
+        <p>设备信息包含主机名、登录账号与本地路径，验证操作秘钥后显示完整值；未验证时仅显示盘符与容量。</p>
+        <label class="fld-label" for="keyInput">操作秘钥</label>
+        <input type="password" id="keyInput" placeholder="请输入操作秘钥" autocomplete="off">
+        <label class="chk remember"><input type="checkbox" id="keyRemember" checked>记住秘钥</label>
+        <div class="modal-err" id="keyErr"></div>
+        <div class="modal-actions">
+            <button class="btn" id="keyCancel">取消</button>
+            <button class="btn primary" id="keyOk">确定</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function () {
+        'use strict';
+
+        const PAGE_ROOT = getMainUrl();
+        const API_URL = new URL('device/status', PAGE_ROOT).toString();
+        const MAX_POINTS = 40;
+        const cpuHist = [];
+        const heapHist = [];
+        let timer = null;
+        let loading = false;
+        let lastPayload = null;
+
+        const $ = (s) => document.querySelector(s);
+        const n = (v) => (typeof v === 'number' && isFinite(v) ? v : -1);
+        const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (m) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[m]));
+
+        $('#apiPath').textContent = 'device/status';
+
+        /* ---------- 格式化 ---------- */
+        function pct(v) {
+            v = n(v);
+            if (v < 0) return '—';
+            const p = v * 100;
+            return (p >= 10 ? p.toFixed(0) : p.toFixed(1)) + '%';
+        }
+
+        function bytes(v) {
+            v = n(v);
+            if (v < 0) return '—';
+            if (v < 1024) return v + ' B';
+            const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
+            let i = -1;
+            let x = v;
+            do {
+                x /= 1024;
+                i++;
+            } while (x >= 1024 && i < units.length - 1);
+            return (x >= 100 ? x.toFixed(0) : x.toFixed(1)) + ' ' + units[i];
+        }
+
+        function num(v) {
+            v = n(v);
+            if (v < 0) return '—';
+            return Number(v).toLocaleString('zh-CN');
+        }
+
+        function duration(sec) {
+            sec = n(sec);
+            if (sec < 0) return '—';
+            const d = Math.floor(sec / 86400);
+            const h = Math.floor((sec % 86400) / 3600);
+            const m = Math.floor((sec % 3600) / 60);
+            const s = Math.floor(sec % 60);
+            if (d > 0) return d + ' 天 ' + h + ' 小时 ' + m + ' 分';
+            if (h > 0) return h + ' 小时 ' + m + ' 分 ' + s + ' 秒';
+            if (m > 0) return m + ' 分 ' + s + ' 秒';
+            return s + ' 秒';
+        }
+
+        function level(ratio) {
+            const v = n(ratio);
+            if (v < 0) return '';
+            if (v >= 0.9) return 'err';
+            if (v >= 0.75) return 'warn';
+            return 'ok';
+        }
+
+        function setBar(barId, ratio, textId) {
+            const bar = $(barId);
+            const fill = bar && bar.querySelector('i');
+            const v = n(ratio);
+            const p = v < 0 ? 0 : Math.max(0, Math.min(100, v * 100));
+            if (fill) fill.style.width = p + '%';
+            if (bar) bar.className = 'bar ' + level(v);
+            if (textId) $(textId).textContent = pct(v);
+        }
+
+        /* ---------- 趋势图 ---------- */
+        function drawSpark(canvas, values) {
+            if (!canvas) return;
+            const dpr = window.devicePixelRatio || 1;
+            const w = canvas.clientWidth || 320;
+            const h = 48;
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+            const ctx = canvas.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, w, h);
+
+            ctx.strokeStyle = '#eef0f6';
+            ctx.lineWidth = 1;
+            [0.25, 0.5, 0.75].forEach((p) => {
+                ctx.beginPath();
+                ctx.moveTo(0, h - 3 - p * (h - 6));
+                ctx.lineTo(w, h - 3 - p * (h - 6));
+                ctx.stroke();
+            });
+
+            if (values.length < 2) return;
+            const step = w / Math.max(1, values.length - 1);
+            const points = values.map((v, i) => {
+                const x = i * step;
+                const y = h - 3 - Math.max(0, Math.min(1, v)) * (h - 6);
+                return [x, y];
+            });
+
+            ctx.beginPath();
+            points.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+            ctx.strokeStyle = '#6366f1';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, 'rgba(99,102,241,.18)');
+            grad.addColorStop(1, 'rgba(99,102,241,0)');
+            ctx.lineTo(points[points.length - 1][0], h);
+            ctx.lineTo(points[0][0], h);
+            ctx.closePath();
+            ctx.fillStyle = grad;
+            ctx.fill();
+        }
+
+        /* ---------- 渲染 ---------- */
+        function renderKpis(d) {
+            const cpu = d.cpu || {};
+            const mem = d.memory || {};
+            const heap = (d.jvmMemory || {}).heap || {};
+            const disks = d.disks || {};
+            const groups = Array.isArray(disks.groups) ? disks.groups : [];
+            const recDisk = groups.find((g) => g.recordDisk) || {};
+            const progDisk = groups.find((g) => g.programDisk) || {};
+            const warnGb = n(disks.warnFreeGb);
+
+            function diskFree(disk) {
+                const free = n(disk.usable);
+                if (free < 0) return {text: '—', cls: ''};
+                if (warnGb > 0 && free < warnGb * 1024 * 1024 * 1024) return {text: bytes(free), cls: 'err'};
+                return {text: bytes(free), cls: ''};
+            }
+
+            const rt = diskFree(recDisk);
+            const st = diskFree(progDisk);
+            const items = [
+                {label: 'CPU 系统占用', value: pct(cpu.systemLoad), sub: n(cpu.cores) > 0 ? cpu.cores + ' 核' : '—', cls: 'accent'},
+                {label: '本进程 CPU', value: pct(cpu.processLoad), sub: '进程 ' + ((d.jvm || {}).pid || '—'), cls: ''},
+                {label: '物理内存占用', value: pct(mem.physicalUsedRatio), sub: bytes(mem.physicalUsed) + ' / ' + bytes(mem.physicalTotal), cls: level(mem.physicalUsedRatio) === 'err' ? 'err' : (level(mem.physicalUsedRatio) === 'warn' ? 'warn' : '')},
+                {label: 'JVM 堆占用', value: pct(heap.usedRatio), sub: bytes(heap.used) + ' / ' + bytes(heap.max), cls: 'accent'},
+                {label: '录制盘剩余', value: rt.text, sub: recDisk.root || '—', cls: rt.cls},
+                {label: '程序盘剩余', value: st.text, sub: progDisk.root || '—', cls: st.cls}
+            ];
+
+            $('#kpis').innerHTML = items.map((it) =>
+                '<div class="kpi ' + it.cls + '"><b title="' + esc(it.value) + '">' + esc(it.value) + '</b>' +
+                '<span>' + esc(it.label) + '</span><em title="' + esc(it.sub) + '">' + esc(it.sub) + '</em></div>'
+            ).join('');
+        }
+
+        function renderCpu(d) {
+            const host = d.host || {};
+            const cpu = d.cpu || {};
+            $('#hostName').textContent = host.name || '—';
+            $('#osInfo').textContent = (host.os || '—')
+                + (host.osVersion ? '（' + host.osVersion + '）' : '')
+                + ' · ' + (host.arch || '');
+            $('#cpuModel').textContent = host.cpuModel || '—';
+            $('#cpuCores').textContent = n(cpu.cores) > 0 ? cpu.cores + ' 逻辑核心' : '—';
+            const la = n(cpu.loadAverage);
+            $('#cpuLoadAvg').textContent = la < 0 ? 'Windows 不支持 load average' : la.toFixed(2);
+            const cpuTime = n(cpu.processCpuTimeMs);
+            $('#cpuTime').textContent = cpuTime < 0 ? '—' : duration(cpuTime / 1000);
+            setBar('#cpuSysBar', cpu.systemLoad, '#cpuSys');
+            setBar('#cpuProcBar', cpu.processLoad, '#cpuProc');
+        }
+
+        function renderMemory(d) {
+            const mem = d.memory || {};
+            $('#memTotal').textContent = bytes(mem.physicalTotal);
+            $('#memUsed').textContent = bytes(mem.physicalUsed);
+            $('#memFree').textContent = bytes(mem.physicalFree);
+            $('#memVirtual').textContent = bytes(mem.committedVirtual);
+            const swapTotal = n(mem.swapTotal);
+            $('#swapInfo').textContent = swapTotal > 0
+                ? bytes(mem.swapUsed) + ' / ' + bytes(swapTotal)
+                : '未启用或系统不支持';
+            setBar('#memBar', mem.physicalUsedRatio, '#memPct');
+        }
+
+        function renderJvmMemory(d) {
+            const heap = (d.jvmMemory || {}).heap || {};
+            const nonHeap = (d.jvmMemory || {}).nonHeap || {};
+            $('#heapText').textContent = bytes(heap.used) + ' / ' + bytes(heap.committed);
+            $('#nonHeapText').textContent = bytes(nonHeap.used) + ' / ' + bytes(nonHeap.committed);
+            const max = n(heap.max);
+            $('#heapCommitText').textContent = bytes(heap.committed) + ' / ' + (max > 0 ? bytes(max) : '无上限');
+            setBar('#heapBar', heap.usedRatio, '#heapPct');
+
+            const hv = n(heap.usedRatio);
+            heapHist.push(hv < 0 ? (heapHist[heapHist.length - 1] || 0) : hv);
+            if (heapHist.length > MAX_POINTS) heapHist.shift();
+            const current = heapHist[heapHist.length - 1] || 0;
+            $('#heapTrendText').textContent = '当前 ' + pct(current) + ' · 峰值 ' + pct(Math.max.apply(null, heapHist.concat([0])));
+            requestAnimationFrame(() => drawSpark($('#heapTrend'), heapHist));
+        }
+
+        function renderCpuTrend(d) {
+            const v = n((d.cpu || {}).systemLoad);
+            cpuHist.push(v < 0 ? (cpuHist[cpuHist.length - 1] || 0) : v);
+            if (cpuHist.length > MAX_POINTS) cpuHist.shift();
+            const peak = Math.max.apply(null, cpuHist.concat([0]));
+            $('#cpuTrendText').textContent = '当前 ' + pct(v) + ' · 峰值 ' + pct(peak);
+            requestAnimationFrame(() => drawSpark($('#cpuTrend'), cpuHist));
+        }
+
+        function diskCard(g, warnGb) {
+            const total = n(g.total);
+            const usable = n(g.usable);
+            const ratio = n(g.usedRatio);
+            const freeLow = warnGb > 0 && usable >= 0 && usable < warnGb * 1024 * 1024 * 1024;
+            const cls = freeLow ? 'err' : level(ratio);
+            const freeText = usable < 0 ? '—' : bytes(usable);
+            const limitText = warnGb > 0 ? '告警阈值 ' + warnGb + ' GB' : '';
+            const dirs = Array.isArray(g.dirs) ? g.dirs : [];
+            const dirHtml = dirs.map((dir) =>
+                '<div class="dir"><b>' + esc(dir.label || '目录') + '</b>' +
+                '<span class="p' + (dir.exists === false ? ' missing' : '') + '" title="' + esc(dir.path) + '">' +
+                esc(dir.path || '—') + (dir.exists === false ? '（不存在）' : '') +
+                (dir.note ? ' · ' + esc(dir.note) : '') + '</span></div>'
+            ).join('');
+            return '<div class="disk-card">' +
+                '<div class="t">' + esc(g.root || '—') +
+                '<span class="tags">' + (g.recordDisk ? '<span class="tag blue">录制盘</span>' : '') +
+                '<span class="tag ' + (freeLow ? 'err' : cls) + '">' + (freeLow ? '空间不足' : pct(ratio)) + '</span></span>' +
+                '</div>' +
+                '<div class="vol">' + esc(g.type || '本地磁盘') + '</div>' +
+                '<div class="num">' + esc(freeText) + '<small>可用</small></div>' +
+                '<div class="sub">总量 ' + esc(bytes(total)) + ' · 已用 ' + esc(bytes(g.used)) +
+                (limitText ? ' · ' + esc(limitText) : '') + '</div>' +
+                '<div class="bar ' + cls + '"><i style="width:' + (ratio < 0 ? 0 : Math.min(100, ratio * 100)) + '%"></i></div>' +
+                '<div class="dirs">' + (dirHtml || '<div class="dir"><b>目录</b><span class="p">—</span></div>') + '</div>' +
+                '</div>';
+        }
+
+        function renderDisks(d) {
+            const disks = d.disks || {};
+            const warnGb = n(disks.warnFreeGb);
+            const groups = Array.isArray(disks.groups) ? disks.groups : [];
+            $('#diskGroups').innerHTML = groups.length
+                ? groups.map((g) => diskCard(g, warnGb)).join('')
+                : '<div class="empty">未读取到项目目录所在磁盘</div>';
+
+            const roots = Array.isArray(disks.roots) ? disks.roots : [];
+            if (!roots.length) {
+                $('#diskRows').innerHTML = '<tr><td colspan="6" class="empty">未读取到磁盘卷</td></tr>';
+                return;
+            }
+            $('#diskRows').innerHTML = roots.map((r) => {
+                const ratio = n(r.usedRatio);
+                const cls = level(ratio);
+                return '<tr>' +
+                    '<td><b>' + esc(r.root) + '</b></td>' +
+                    '<td class="hide-sm">' + esc(r.type || '—') + '</td>' +
+                    '<td><div class="bar ' + cls + '" style="margin:0"><i style="width:' + (ratio < 0 ? 0 : Math.min(100, ratio * 100)) + '%"></i></div></td>' +
+                    '<td class="mono">' + esc(bytes(r.total)) + '</td>' +
+                    '<td class="mono hide-sm">' + esc(bytes(r.used)) + '</td>' +
+                    '<td class="mono">' + esc(bytes(r.usable)) + '</td>' +
+                    '</tr>';
+            }).join('');
+        }
+
+        function renderPools(d) {
+            const pools = Array.isArray(d.pools) ? d.pools : [];
+            if (!pools.length) {
+                $('#pools').innerHTML = '<div class="empty">未读取到内存池</div>';
+                return;
+            }
+            $('#pools').innerHTML = pools.map((p) => {
+                const ratio = n(p.usedRatio);
+                const max = n(p.max);
+                return '<div class="pool-row">' +
+                    '<div class="nm" title="' + esc(p.name) + '">' + esc(p.name) +
+                    '<i>' + esc(p.type === 'HEAP' ? '堆内存' : '非堆内存') + '</i></div>' +
+                    '<div class="fill"><b style="width:' + (ratio < 0 ? 0 : Math.min(100, ratio * 100)) + '%"></b></div>' +
+                    '<div class="num">' + esc(bytes(p.used)) + (max > 0 ? ' / ' + esc(bytes(max)) : '') + '</div>' +
+                    '</div>';
+            }).join('');
+        }
+
+        function renderThreads(d) {
+            const t = d.threads || {};
+            const c = d.classes || {};
+            const dead = n(t.deadlocked);
+            $('#threadCount').textContent = num(t.count);
+            $('#threadPeak').textContent = num(t.peak);
+            $('#threadDaemon').textContent = num(t.daemon);
+            $('#threadStarted').textContent = num(t.totalStarted);
+            $('#threadDeadlock').innerHTML = dead > 0
+                ? '<span class="tag err">' + dead + ' 个死锁</span>'
+                : '<span class="tag ok">无</span>';
+            $('#classLoaded').textContent = num(c.loaded);
+            $('#classTotal').textContent = num(c.totalLoaded) + ' / ' + num(c.unloaded);
+        }
+
+        function renderGc(d) {
+            const gc = d.gc || {};
+            const list = Array.isArray(gc.collectors) ? gc.collectors : [];
+            $('#gcTotal').textContent = '共 ' + num(gc.totalCount) + ' 次 · ' + duration(n(gc.totalTimeMs) / 1000);
+            if (!list.length) {
+                $('#gcList').innerHTML = '<div class="empty">未读取到 GC 信息</div>';
+                return;
+            }
+            $('#gcList').innerHTML = list.map((g) =>
+                '<div class="gc-row"><div class="nm">' + esc(g.name) + '<i>收集器</i></div>' +
+                '<div class="v">' + num(g.count) + ' 次</div>' +
+                '<div class="v">' + duration(n(g.timeMs) / 1000) + '</div></div>'
+            ).join('');
+        }
+
+        function renderJvm(d) {
+            const jvm = d.jvm || {};
+            const host = d.host || {};
+            $('#jvmPid').textContent = jvm.pid || '—';
+            $('#jvmUptime').textContent = duration(n(jvm.uptimeSec));
+            $('#jvmStart').textContent = jvm.startTime || '—';
+            $('#jvmVm').textContent = (jvm.vmName || '—') + ' / ' + (jvm.vmVendor || '—');
+            $('#jvmVersion').textContent = (jvm.vmVersion || '—') + '（规范 ' + (jvm.specVersion || '—') + '）';
+            $('#jvmDir').textContent = jvm.userDir || '—';
+            const args = Array.isArray(jvm.args) && jvm.args.length ? jvm.args.join('\n') : '（无启动参数）';
+            $('#jvmArgs').textContent = args;
+        }
+
+        function renderNetwork(d) {
+            const nics = Array.isArray(d.network) ? d.network : [];
+            if (!nics.length) {
+                $('#nics').innerHTML = '<div class="empty">未读取到网卡信息</div>';
+                return;
+            }
+            $('#nics').innerHTML = nics.map((nic) => {
+                const state = nic.up ? '<span class="tag ok">已启用</span>' : '<span class="tag err">未启用</span>';
+                const flags = [];
+                if (nic.loopback) flags.push('回环');
+                if (nic.virtual) flags.push('虚拟');
+                const addresses = Array.isArray(nic.addresses) && nic.addresses.length
+                    ? nic.addresses.join(' · ') : '无地址';
+                return '<div class="nic">' +
+                    '<div class="top"><b>' + esc(nic.name) + '</b>' +
+                    '<span class="tag blue">' + esc(nic.displayName || '—') + '</span>' +
+                    (flags.length ? '<span class="tag">' + esc(flags.join(' / ')) + '</span>' : '') +
+                    state + '</div>' +
+                    '<div class="addr">MAC ' + esc(nic.mac || '—') + ' · MTU ' + esc(nic.mtu) + '</div>' +
+                    '<div class="addr">' + esc(addresses) + '</div></div>';
+            }).join('');
+        }
+
+        function renderProps(d) {
+            const props = d.properties || {};
+            const keys = Object.keys(props);
+            if (!keys.length) {
+                $('#propRows').innerHTML = '<tr><td colspan="2" class="empty">无</td></tr>';
+                return;
+            }
+            $('#propRows').innerHTML = keys.map((k) =>
+                '<tr><td>' + esc(k) + '</td><td class="mono" style="white-space:normal">' + esc(props[k]) + '</td></tr>'
+            ).join('');
+        }
+
+        function render(d) {
+            lastPayload = d;
+            renderKpis(d);
+            renderCpu(d);
+            renderCpuTrend(d);
+            renderMemory(d);
+            renderJvmMemory(d);
+            renderDisks(d);
+            renderPools(d);
+            renderThreads(d);
+            renderGc(d);
+            renderJvm(d);
+            renderNetwork(d);
+            renderProps(d);
+            $('#updTime').textContent = '更新于 ' + (d.time || '—');
+        }
+
+        function setStatus(text, cls) {
+            const el = $('#status');
+            el.className = 'status' + (cls ? ' ' + cls : '');
+            $('#statusText').textContent = text;
+        }
+
+        function setBanner(text, tone) {
+            const el = $('#banner');
+            el.classList.toggle('info', tone === 'info');
+            if (!text) {
+                el.hidden = true;
+                el.textContent = '';
+                return;
+            }
+            el.hidden = false;
+            el.textContent = text;
+        }
+
+        function toggleMaskUi(masked) {
+            $('#btnVerify').hidden = !masked;
+            $('#maskBadge').hidden = !masked;
+        }
+
+        /* ---------- 请求 ---------- */
+        async function load() {
+            if (loading) return;
+            loading = true;
+            $('#btnRefresh').disabled = true;
+            try {
+                const res = await authFetch(API_URL, {cache: 'no-store', credentials: 'include'}, API_AUTH_MODE.OPTIONAL_SECRET);
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const msg = await res.json();
+                if (!msg || msg.code !== 0) throw new Error((msg && msg.message) || '接口返回异常');
+                const masked = res.headers.get('X-LMR-Desensitized') === 'true';
+                render(msg.data || {});
+                toggleMaskUi(masked);
+                setStatus('实时', 'live');
+                setBanner(masked
+                    ? '当前为脱敏视图：主机名、登录账号、本地路径、网卡 MAC/IP 已打码，容量与占用数据不受影响。验证操作秘钥可查看完整信息。'
+                    : '', 'info');
+            } catch (e) {
+                setStatus('连接失败', 'err');
+                setBanner('读取设备状态失败：' + (e && e.message ? e.message : e) + '。请确认程序已启动，并通过 http 地址打开本页。');
+            } finally {
+                loading = false;
+                $('#btnRefresh').disabled = false;
+            }
+        }
+
+        function schedule() {
+            clearTimeout(timer);
+            if (!$('#autoRefresh').checked) return;
+            const ms = Number($('#interval').value) || 5000;
+            timer = setTimeout(async function () {
+                await load();
+                schedule();
+            }, ms);
+        }
+
+        function nav(page) {
+            const root = new URLSearchParams(location.search).get('root')
+                || (location.protocol === 'file:' ? '' : location.origin + '/');
+            location.href = page + (root ? '?root=' + encodeURIComponent(root) : '');
+        }
+
+        /* ---------- 操作秘钥验证 ---------- */
+        function openKeyModal() {
+            let saved = '';
+            try {
+                saved = (window.localStorage && window.localStorage.getItem('actionKey')) || '';
+            } catch (e) {
+                saved = '';
+            }
+            $('#keyInput').value = saved;
+            $('#keyRemember').checked = true;
+            $('#keyErr').textContent = '';
+            $('#keyModal').hidden = false;
+            setTimeout(function () { $('#keyInput').focus(); }, 30);
+        }
+
+        function closeKeyModal() {
+            $('#keyModal').hidden = true;
+        }
+
+        async function submitKey() {
+            const key = ($('#keyInput').value || '').trim();
+            if (!key) {
+                $('#keyErr').textContent = '请输入操作秘钥';
+                return;
+            }
+            $('#keyOk').disabled = true;
+            $('#keyErr').textContent = '';
+            // 记住秘钥：与其他页面一致，勾选写入 localStorage.actionKey，取消勾选则清除
+            try {
+                if ($('#keyRemember').checked) {
+                    window.localStorage.setItem('actionKey', key);
+                } else {
+                    window.localStorage.removeItem('actionKey');
+                }
+            } catch (e) {
+                // 隐私模式下 localStorage 不可用，忽略即可
+            }
+            try {
+                await ensureSecretToken(false, key);
+                // 令牌可能本来就是有效的（页面刷新后标记丢失），这里补一次标记，保证本次会话能取完整数据
+                if (typeof markSecretVerified === 'function') markSecretVerified();
+                closeKeyModal();
+                await load();
+            } catch (e) {
+                if (e && e.cancelled) {
+                    closeKeyModal();
+                } else {
+                    $('#keyErr').textContent = (e && e.message) ? e.message : '验证失败';
+                }
+            } finally {
+                $('#keyOk').disabled = false;
+            }
+        }
+
+        $('#btnRefresh').addEventListener('click', function () { load(); });
+        $('#btnVerify').addEventListener('click', openKeyModal);
+        $('#keyCancel').addEventListener('click', closeKeyModal);
+        $('#keyOk').addEventListener('click', submitKey);
+        $('#keyInput').addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') submitKey();
+        });
+        $('#keyModal').addEventListener('click', function (e) {
+            if (e.target === $('#keyModal')) closeKeyModal();
+        });
+        $('#btnOperationLog').addEventListener('click', function () { nav('operation-log.html'); });
+        $('#btnHome').addEventListener('click', function () { nav('index.html'); });
+        $('#autoRefresh').addEventListener('change', schedule);
+        $('#interval').addEventListener('change', schedule);
+        window.addEventListener('resize', function () {
+            if (cpuHist.length) drawSpark($('#cpuTrend'), cpuHist);
+            if (heapHist.length) drawSpark($('#heapTrend'), heapHist);
+        });
+
+        document.addEventListener('DOMContentLoaded', function () {
+            load().then(schedule);
+        });
+    })();
+</script>
+</body>
+</html>
