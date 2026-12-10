@@ -1,14 +1,12 @@
 /**
  * 访问来源采集（client-info）
  * ---------------------------------------------------------------------------
- * 职责只有三件：
- *   1. 采集当前访问者的浏览器 / 设备 / 来源信息（collectClientInfo）；
- *   2. 用 sendBeacon 异步上报到 {MainUrl}client-info（不阻塞页面卸载）；
- *   3. 顺带向 {MainUrl}client-info/index 续期 _sid / _cid / _token 会话 Cookie。
+ * 职责只有一件：页面加载时采集当前访问者的浏览器 / 设备 / 来源信息，
+ * 用 sendBeacon 异步上报到 {MainUrl}client-info（不阻塞页面卸载）。
  *
+ * 不做别的事：不续期会话、不签发或续期令牌、不对外暴露工具函数。
  * 上报字段名（cid / dt / dl / dr / df / dw / os / osv / bs / bsv / ul / sr / vp / sd
  * / je / app / br / r）与 ClientHandler.toJsonLine 一一对应，改名会直接导致日志丢字段。
- * 对外仍保留 refreshClient / sendClient / client_result / SendData 等旧名字，避免老页面失效。
  */
 (function (window, document) {
     'use strict';
@@ -181,7 +179,8 @@
      * 六、Cookie / 标识
      * ===================================================================== */
     const CID_COOKIE = '_cid';
-    const CID_MAX_AGE_HOURS = 24 * 30; // 必须覆盖服务端会话，否则 _cid 换新会让旧 token 持续 403
+    const CID_STORAGE_KEY = 'lmr.client.cid';
+    const CID_MAX_AGE_HOURS = 24 * 30; // Cookie 只做第一优先，过期后由 localStorage 恢复同一个 cid
 
     /** 写 Cookie（hours 为小时，默认 2 小时） */
     function setCookie(key, value, hours) {
@@ -201,47 +200,73 @@
         return null;
     }
 
-    /** 访问者唯一标识：优先复用 Cookie，没有则生成 10 位数字并落 Cookie
-     *  额外做一层内存缓存：Cookie 被禁用（隐私模式 / file:// 预览）时，
-     *  同一页面内多次取用仍然是同一个 cid，不会一次访问上报出多个新用户。
-     */
+    /* ---------------------------------------------------------------------
+     * 访问者唯一标识（cid）
+     *
+     * 目标：同一个浏览器在站内各页面之间、以及多次打开页面时，始终上报同一个 cid。
+     *
+     * 只用 Cookie 做不到：
+     *   1. 服务端早期用 HttpOnly 下发过 _cid，HttpOnly 的 Cookie JS 读不到，
+     *      于是每次页面加载都当成"没有 cid"重新生成一个，日志里同一访客被拆成很多新访客；
+     *   2. 浏览器禁用 Cookie（隐私模式 / 第三方拦截 / 本地 file:// 预览）时同样读不到。
+     *
+     * 所以改成 Cookie + localStorage 双写双读：任一渠道还在，就能拿回原来的 cid；
+     * 读到一边缺另一边时自动补齐，保证下次仍然一致。localStorage 按源隔离，
+     * 页内多次取用还有内存缓存兜底（同一页面绝不重复生成）。
+     * ------------------------------------------------------------------- */
+
     let cidCache = null;
+
+    /** 读 localStorage 里存的 cid，不可用或内容异常返回 null */
+    function readStoredCid() {
+        try {
+            const value = window.localStorage && window.localStorage.getItem(CID_STORAGE_KEY);
+            // 只接受正常长度的字符串，避免手工改坏或被别的脚本写脏
+            return value && value.length <= 40 ? value.trim() : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeStoredCid(cid) {
+        try {
+            window.localStorage && window.localStorage.setItem(CID_STORAGE_KEY, cid);
+        } catch (e) {
+            // 隐私模式 / 配额满：只靠 Cookie，不影响上报
+        }
+    }
+
+    /** 生成 10 位数字 cid，沿用旧格式；有 crypto 就用它，避开 Math.random 撞号 */
+    function newCid() {
+        try {
+            const buf = new Uint32Array(1);
+            window.crypto.getRandomValues(buf);
+            return String(Math.floor((buf[0] / 4294967296) * 1e10)).padStart(10, '0');
+        } catch (e) {
+            return String(Math.floor(Math.random() * 1e10)).padStart(10, '0');
+        }
+    }
 
     function getCid() {
         if (cidCache) return cidCache;
-        const cached = getCookie(CID_COOKIE);
-        cidCache = cached || String(Math.floor(Math.random() * 1e10)).padStart(10, '0');
-        if (!cached) setCookie(CID_COOKIE, cidCache, CID_MAX_AGE_HOURS);
-        return cidCache;
+
+        let cid = getCookie(CID_COOKIE) || readStoredCid();
+        if (!cid) {
+            cid = newCid();
+            // 双检：两个标签页同时首访时，以先落地的那个为准，避免同一次访问算成两个新访客
+            cid = readStoredCid() || getCookie(CID_COOKIE) || cid;
+        }
+        cidCache = cid;
+
+        // 两处对齐：缺哪边补哪边，下次换页面（或 Cookie 过期）还能读到同一个值
+        if (getCookie(CID_COOKIE) !== cid) setCookie(CID_COOKIE, cid, CID_MAX_AGE_HOURS);
+        if (readStoredCid() !== cid) writeStoredCid(cid);
+        return cid;
     }
 
     /* =====================================================================
-     * 七、传输工具
+     * 七、上报地址
      * ===================================================================== */
-    /** 对象转 query string（0 / false / 空串都要保留，只有 null/undefined 跳过） */
-    function serialize(obj) {
-        const parts = [];
-        for (const key in obj) {
-            if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
-            const value = obj[key];
-            if (value == null) continue;
-            parts.push(encodeURIComponent(key) + '=' + encodeURIComponent(value));
-        }
-        return parts.join('&');
-    }
-
-    /** GET 上报（beacon 不可用时的兜底），异步不阻塞页面 */
-    function sendXhr(url, param) {
-        const target = param ? url + '?' + serialize(param) : url;
-        try {
-            fetch(target, {method: 'GET', credentials: 'include', keepalive: true}).catch(function () {
-            });
-            return true;
-        } catch (e) {
-            return false;
-        }
-    }
-
     const baseUrl = () => window.MainUrl || '';
 
     /* =====================================================================
@@ -292,9 +317,6 @@
             r: Date.now()                           // 采集时间戳
         };
     }
-
-    // 旧名字保留（外部可能仍在调用）
-    const client_result = collectClientInfo;
 
     /* =====================================================================
      * 九、公网 IP + 归属地
@@ -411,16 +433,6 @@
         }
     }
 
-    /** 清空 IP 缓存（调试或换网络后强制重查用） */
-    function clearIPCache() {
-        ipCache = null;
-        try {
-            window.sessionStorage && window.sessionStorage.removeItem(IP_CACHE_KEY);
-        } catch (e) {
-            // 忽略
-        }
-    }
-
     /**
      * 取访问者 IP 与归属地。
      * @param {{force?: boolean}} [options] force=true 时跳过缓存强制重查
@@ -443,47 +455,7 @@
     }
 
     /* =====================================================================
-     * 十、会话续期：{MainUrl}client-info/index 下发 _sid/_cid/_token
-     *   - 进行中的调用直接复用（refreshing）
-     *   - 刚成功过的调用在 REFRESH_MIN_INTERVAL 内不再重复发请求：
-     *     埋点上报（SendData）和业务页面（index.html）在首屏会各调一次，
-     *     只隔几毫秒，没有这个时间窗就会真的发两次
-     * ===================================================================== */
-    const REFRESH_MIN_INTERVAL = 5000; // 5 秒
-    let refreshing = null;
-    let lastRefreshAt = 0;
-    let lastRefreshResult = null;
-
-    /**
-     * @param {{force?: boolean}} [options] force=true 时忽略时间窗强制续期
-     */
-    function refreshClient(options) {
-        const force = !!(options && options.force);
-        if (refreshing) return refreshing;
-        if (!force && lastRefreshAt && Date.now() - lastRefreshAt < REFRESH_MIN_INTERVAL) {
-            return Promise.resolve(lastRefreshResult);
-        }
-        const cid = encodeURIComponent(getCid());
-        const url = baseUrl() + 'client-info/index?cid=' + cid +
-            '&mainUrl=' + encodeURIComponent(baseUrl());
-        refreshing = fetch(url, {method: 'GET', credentials: 'include', cache: 'no-store'})
-            .then(function (res) {
-                lastRefreshResult = res;
-                lastRefreshAt = Date.now(); // 只在成功时开启时间窗，失败允许立即重试
-                return res;
-            })
-            .catch(function (e) {
-                console.warn('[client-info] 会话续期失败', e);
-                return null;
-            })
-            .finally(function () {
-                refreshing = null;
-            });
-        return refreshing;
-    }
-
-    /* =====================================================================
-     * 十一、上报
+     * 十、上报
      * ===================================================================== */
     function SendData(payload) {
         const url = baseUrl() + 'client-info';
@@ -512,7 +484,6 @@
                 console.warn('[client-info] 埋点上报失败', e);
             }
         }
-        refreshClient();
     }
 
     /**
@@ -538,36 +509,6 @@
         if (client) SendData({ip: ip, client: client});
     }
 
-    /* =====================================================================
-     * 十二、导出（新代码用命名空间，旧代码用旧名字）
-     * ===================================================================== */
-    window.ClientInfo = {
-        refreshClient: refreshClient,
-        sendClient: sendClient,
-        collect: collectClientInfo,
-        getCid: getCid,
-        getClientIP: getClientIP,
-        clearIPCache: clearIPCache,
-        isPrivateIP: isPrivateIP,
-        getReferrer: getReferrer,
-        parseOS: parseOS,
-        parseBrowser: parseBrowser,
-        setCookie: setCookie,
-        getCookie: getCookie
-    };
-
-    // 兼容历史调用点（index.html 里有裸的 refreshClient()）
-    window.refreshClient = refreshClient;
-    window.sendClient = sendClient;
-    window.SendData = SendData;
-    window.client_result = client_result;
-    window.getCid = getCid;
-    window.setCookie = setCookie;
-    window.getCookie = getCookie;
-    window.serialize = serialize;
-    window.sendXhr = sendXhr;
-    window.isLocalHost = isLocalHost;
-    window.getClientIP = getClientIP;
-
+    // 纯埋点脚本：不对外暴露任何函数/命名空间，页面加载时自动上报一次即结束
     window.addEventListener('load', sendClient);
 })(window, document);

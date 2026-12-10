@@ -1,7 +1,7 @@
 package cn.zhangheng.lmr.http_server.util;
 
-import cn.zhangheng.record.httpServer.router.AuthPolicy;
-import cn.zhangheng.record.httpServer.router.AuthResolver;
+import cn.zhangheng.record.http_server.router.AuthPolicy;
+import cn.zhangheng.record.http_server.router.AuthResolver;
 
 /**
  * 本项目默认的注解鉴权实现：把 {@link AuthPolicy} 映射到 CheckUtils 的三级令牌判断。

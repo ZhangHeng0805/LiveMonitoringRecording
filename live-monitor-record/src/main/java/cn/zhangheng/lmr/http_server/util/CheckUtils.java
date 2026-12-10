@@ -2,8 +2,8 @@ package cn.zhangheng.lmr.http_server.util;
 
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.record.bean.Constant;
-import cn.zhangheng.record.httpServer.router.RequestContext;
-import cn.zhangheng.record.httpServer.util.JWTUtil;
+import cn.zhangheng.record.http_server.router.RequestContext;
+import cn.zhangheng.record.http_server.util.JWTUtil;
 import cn.zhangheng.lmr.FileModeMain;
 import cn.zhangheng.lmr.bean.RoomFileModel;
 import com.sun.net.httpserver.HttpExchange;
@@ -11,9 +11,7 @@ import com.zhangheng.bean.Message;
 
 import java.util.Map;
 
-import static cn.zhangheng.record.httpServer.util.HandlerUtils.getRequestCookie;
-import static cn.zhangheng.record.httpServer.util.HandlerUtils.getRequestCookies;
-import static cn.zhangheng.record.httpServer.util.HandlerUtils.parseQuery;
+import static cn.zhangheng.record.http_server.util.HandlerUtils.parseQuery;
 
 /**
  * 接口鉴权工具：三级令牌体系
@@ -22,8 +20,12 @@ import static cn.zhangheng.record.httpServer.util.HandlerUtils.parseQuery;
  * 2. 普通（NORMAL）：需要普通令牌，普通令牌由公开接口 action/token 直接签发，无需秘钥；
  * 3. 私密（PRIVATE）：需要秘钥令牌，只能由 action/auth?actionKey=&lt;操作秘钥&gt; 换取。
  * <p>
- * 令牌来源（按顺序尝试）：Authorization: Bearer &lt;token&gt; → URL 参数 token=&lt;token&gt; → 同源 Cookie 会话。
- * Cookie 会话只算普通级，私密接口必须显式携带秘钥令牌，避免被跨站请求（CSRF）利用。
+ * 令牌来源（按顺序尝试）：Authorization: Bearer &lt;token&gt; → URL 参数 token=&lt;token&gt;。
+ * <p>
+ * 早期还有一条「同源 Cookie 会话」兜底（client-info/index 下发 _token），
+ * 现已移除：前端所有接口统一走 Bearer 令牌、媒体地址走 ?token=，
+ * 那份 Cookie 令牌没有任何消费者，却每次都登记进令牌注册表（typ 为空），
+ * 既污染令牌列表又占 300 条上限，故整条链路一起下线。
  *
  * @author: ZhangHeng
  * @email: zhangheng_0805@163.com
@@ -33,26 +35,22 @@ import static cn.zhangheng.record.httpServer.util.HandlerUtils.parseQuery;
  */
 public class CheckUtils {
 
-    /**
-     * 请求已达到的鉴权级别（挂在 HttpExchange 上，供后续处理判断脱敏/权限）
-     */
-    private static final String AUTH_LEVEL_ATTR = "lmr.auth.level";
     /** 未通过任何鉴权 */
     public static final int LEVEL_NONE = 0;
     /** 通过普通令牌（只读权限） */
     public static final int LEVEL_NORMAL = 1;
-    /** 通过秘钥令牌或同源会话（完整权限） */
+    /** 通过秘钥令牌（完整权限） */
     public static final int LEVEL_SECRET = 2;
 
     /**
-     * 普通接口鉴权：普通令牌、秘钥令牌、同源会话都放行
+     * 普通接口鉴权：普通令牌、秘钥令牌都放行
      */
     public static boolean checkNormalAuth(HttpExchange httpExchange) {
         return authenticate(httpExchange, false);
     }
 
     /**
-     * 私密接口鉴权：只认秘钥令牌与同源会话，普通令牌一律拒绝
+     * 私密接口鉴权：只认秘钥令牌，普通令牌一律拒绝
      */
     public static boolean checkSecretAuth(HttpExchange httpExchange) {
         return authenticate(httpExchange, true);
@@ -62,19 +60,11 @@ public class CheckUtils {
         String token = resolveToken(httpExchange);
         if (StrUtil.isNotBlank(token)) {
             if (JWTUtil.checkApiToken(token)) {
-                mark(httpExchange, LEVEL_SECRET);
                 return true;
             }
             if (!secretOnly && JWTUtil.checkPublicToken(token)) {
-                mark(httpExchange, LEVEL_NORMAL);
                 return true;
             }
-        }
-        // 同源 Cookie 会话只代表「普通级」：浏览器会自动携带，若把它当私密凭证会留下 CSRF 面。
-        // 私密接口必须显式带秘钥令牌（Authorization 头跨站不会自动附加，天然防 CSRF）。
-        if (checkCookie(httpExchange)) {
-            mark(httpExchange, LEVEL_NORMAL);
-            return !secretOnly;
         }
         return false;
     }
@@ -94,18 +84,25 @@ public class CheckUtils {
         return null;
     }
 
-    private static void mark(HttpExchange httpExchange, int level) {
-        if (level > authLevel(httpExchange)) {
-            httpExchange.setAttribute(AUTH_LEVEL_ATTR, level);
-        }
-    }
-
     /**
-     * 当前请求已达到的鉴权级别：0 无 / 1 普通 / 2 秘钥
+     * 当前请求携带的凭证能达到的鉴权级别：0 无 / 1 普通 / 2 秘钥。
+     * <p>
+     * 注意：这里必须每次从请求本身重新判定，不能把等级写到 {@code HttpExchange} 的 attribute 里缓存。
+     * JDK8 的 {@code sun.net.httpserver.ExchangeImpl#getAttribute} 在首次访问时会退化为
+     * <b>同一个 HttpContext 共享的属性表</b>，一旦某个请求（同一 context、任意连接）用秘钥令牌打过标记，
+     * 之后所有普通令牌请求都会读到秘钥级，等于把私密接口永久提权。
      */
     public static int authLevel(HttpExchange httpExchange) {
-        Object level = httpExchange.getAttribute(AUTH_LEVEL_ATTR);
-        return level instanceof Integer ? (Integer) level : LEVEL_NONE;
+        String token = resolveToken(httpExchange);
+        if (StrUtil.isNotBlank(token)) {
+            if (JWTUtil.checkApiToken(token)) {
+                return LEVEL_SECRET;
+            }
+            if (JWTUtil.checkPublicToken(token)) {
+                return LEVEL_NORMAL;
+            }
+        }
+        return LEVEL_NONE;
     }
 
     /**
@@ -117,7 +114,7 @@ public class CheckUtils {
 
     /**
      * 判断请求本身是否携带有效的秘钥令牌（不依赖鉴权阶段写入的等级标记）。
-     * 用于脱敏判断的双保险：等级标记可能因路由/热更新等异常没有写入，
+     * 用于脱敏判断的双保险：等级可能因路由异常判定不出来，
      * 但请求头/参数里的令牌可以独立校验。
      */
     private static boolean hasSecretToken(HttpExchange httpExchange) {
@@ -126,16 +123,16 @@ public class CheckUtils {
     }
     /**
      * 是否需要脱敏：鉴权等级未到秘钥级，或请求里根本没有携带秘钥令牌，都按脱敏处理。
-     * 只看等级标记不够——若标记因路由/热更新异常缺失或被误置，会直接泄露本地路径。
+     * 只看等级不够——若等级因路由异常算错，会直接泄露本地路径。
      * 调用本方法的接口需在前端 util.js 的 API_AUTH_RULES 中单独标为 optional-secret，
      * 不要影响其他普通接口的普通令牌策略。
      */
     public static boolean needDesensitize(RequestContext ctx) {
         boolean need = !CheckUtils.isSecretAuthenticated(ctx.exchange())
                 || !CheckUtils.hasSecretToken(ctx.exchange());
-        // 把判定结果挂到本次请求上，AnnotationHandler 会统一回写 X-LMR-Desensitized 响应头，
-        // 前端据此显示“是否脱敏”，无需每个接口单独约定字段
-        ctx.exchange().setAttribute(RequestContext.ATTR_DESENSITIZE, need);
+        // 挂在 per-request 的 ctx 上，AnnotationHandler 会统一回写 X-LMR-Desensitized 响应头。
+        // 不能再用 exchange.setAttribute：JDK8 的 attribute 表在同一 context 内共享，会串到别的请求上。
+        ctx.setDesensitize(need);
         return need;
     }
     /**
@@ -182,15 +179,5 @@ public class CheckUtils {
             return false;
         }
         return true;
-    }
-
-    public static boolean checkCookie(HttpExchange httpExchange) {
-        Map<String, String> cookies = getRequestCookies(httpExchange);
-        String token = cookies.get("_token");
-        if (token == null) return false;
-        if (!JWTUtil.checkToken(token)) return false;
-        String sid = getRequestCookie(httpExchange, "_sid", "");
-        String cid = getRequestCookie(httpExchange, "_cid", "cid");
-        return sid.equals(JWTUtil.getValeStr(token, cid));
     }
 }

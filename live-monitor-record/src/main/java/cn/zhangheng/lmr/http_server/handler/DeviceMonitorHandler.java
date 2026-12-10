@@ -2,14 +2,15 @@ package cn.zhangheng.lmr.http_server.handler;
 
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.zhangheng.common.cache.CacheWithOnceLoadHelper;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.lmr.http_server.util.AuthResolvers;
 import cn.zhangheng.lmr.http_server.util.CheckUtils;
 import cn.zhangheng.record.bean.Setting;
-import cn.zhangheng.record.httpServer.router.AnnotationHandler;
-import cn.zhangheng.record.httpServer.router.AuthPolicy;
-import cn.zhangheng.record.httpServer.router.Endpoint;
-import cn.zhangheng.record.httpServer.router.RequestContext;
+import cn.zhangheng.record.http_server.router.AnnotationHandler;
+import cn.zhangheng.record.http_server.router.AuthPolicy;
+import cn.zhangheng.record.http_server.router.Endpoint;
+import cn.zhangheng.record.http_server.router.RequestContext;
 import cn.zhangheng.record.util.RoomUtils;
 import com.zhangheng.bean.Message;
 
@@ -27,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,8 +51,33 @@ public class DeviceMonitorHandler extends AnnotationHandler {
     private static volatile List<Map<String, Object>> networkCache;
     private static volatile long networkCacheAt = 0L;
 
+    /** 全量快照缓存 2 秒：页面每 3~10 秒轮询一次，多标签页刷新时共享同一份采集结果 */
+    private static final long SNAPSHOT_CACHE_MS = 2_000L;
+    /** 单次采集超时：磁盘枚举 + 目录统计偶发要 1 秒以上，留足余量 */
+    private static final long SNAPSHOT_LOAD_TIMEOUT_MS = 5_000L;
+    /** 接口侧等待上限，略大于采集超时 */
+    private static final long SNAPSHOT_WAIT_TIMEOUT_MS = 6_000L;
+    /** 采集失败后的冷却：别让异常采集把 CPU 打满 */
+    private static final long SNAPSHOT_FAIL_COOL_DOWN_MS = 2_000L;
+    private static final String SNAPSHOT_KEY = "status";
+
+    /**
+     * 全量快照缓存。缓存里存的是**未脱敏**的原始快照，
+     * 脱敏视图在请求线程里对副本做，绝不动缓存对象。
+     */
+    private final CacheWithOnceLoadHelper<String, Map<String, Object>> snapshotHelper;
+
     public DeviceMonitorHandler(String prefix) {
         super(prefix, AuthResolvers.defaults());
+        snapshotHelper = CacheWithOnceLoadHelper.<String, Map<String, Object>>builder(k -> snapshot())
+                .cacheExpireMs(SNAPSHOT_CACHE_MS)
+                .cacheMaxSize(1)
+                .maxRetry(0)
+                .loadTimeoutMs(SNAPSHOT_LOAD_TIMEOUT_MS)
+                .pool(1, 1, 2)
+                .holderMapMaxSize(4)
+                .failCoolDownMs(SNAPSHOT_FAIL_COOL_DOWN_MS)
+                .build();
         // 构造时预热：getSystemCpuLoad 首次调用要初始化 CPU 计数器（约 0.9 秒），网卡枚举也慢，
         // 放到服务器启动线程里做完，避免第一次打开页面卡一下
         try {
@@ -68,12 +95,56 @@ public class DeviceMonitorHandler extends AnnotationHandler {
         Message<Object> msg = ctx.message();
         // 可选秘钥：普通令牌可读，但只有本请求携带有效秘钥令牌才返回完整字段
         boolean desensitize = CheckUtils.needDesensitize(ctx);
-        Map<String, Object> data = snapshot();
+        Map<String, Object> data = loadSnapshot();
         if (desensitize) {
+            // 打码必须作用在副本上：缓存里是共享对象，就地改一次，之后所有请求（含带秘钥的）都成脱敏视图了
+            data = copyMap(data);
             maskSensitive(data);
         }
         msg.setData(data);
         msg.setMessage(desensitize ? "设备状态获取成功（脱敏视图，验证操作秘钥可查看完整信息）" : "设备状态获取成功");
+    }
+
+    /**
+     * 取全量快照：命中缓存直接返回；缓存过期时由 {@link CacheWithOnceLoadHelper} 合并并发请求，只采集一次。
+     * <p>
+     * 采集失败也返回空壳，让面板显示"暂无数据"，而不是把异常抛给接口变成 500。
+     */
+    private Map<String, Object> loadSnapshot() {
+        try {
+            return snapshotHelper.get(SNAPSHOT_KEY, SNAPSHOT_WAIT_TIMEOUT_MS);
+        } catch (Exception e) {
+            return Collections.emptyMap();
+        }
+    }
+
+    /**
+     * 递归复制 Map / List 结构；字符串、数字、布尔这些不可变值直接复用。
+     * <p>
+     * 只用于「脱敏前复制」—— {@link #maskSensitive(Map)} 是就地改字段，
+     * 直接改缓存对象会把整份快照永久打成脱敏视图。
+     */
+    private static Object deepCopy(Object value) {
+        if (value instanceof Map) {
+            Map<Object, Object> copy = new LinkedHashMap<>();
+            ((Map<?, ?>) value).forEach((k, v) -> copy.put(k, deepCopy(v)));
+            return copy;
+        }
+        if (value instanceof List) {
+            List<?> source = (List<?>) value;
+            List<Object> copy = new ArrayList<>(source.size());
+            for (Object item : source) {
+                copy.add(deepCopy(item));
+            }
+            return copy;
+        }
+        return value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> copyMap(Map<String, Object> source) {
+        Object copy = deepCopy(source);
+        return copy instanceof Map ? (Map<String, Object>) copy : new LinkedHashMap<>();
     }
 
     private Map<String, Object> snapshot() {

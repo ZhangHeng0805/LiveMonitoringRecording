@@ -93,31 +93,44 @@ public class CacheWithOnceLoadHelper<K, V> {
      * @throws Exception        加载失败且无降级 / 冷却期内禁止加载
      */
     public V get(K key, long apiAwaitTimeoutMs) throws Exception {
-        V cacheVal = cache.get(key);
-        boolean cacheHit = cacheVal != null;
-        if (cacheHit) {
-            return cacheVal;
+        // 正常情况下一次就够；只有在等待期间 holder 被 invalidate/reset 时才重来一轮，
+        // 否则并发请求会拿到 CancellationException，接口直接 500
+        for (int attempt = 0; attempt < 3; attempt++) {
+            V cacheVal = cache.get(key);
+            if (cacheVal != null) {
+                return cacheVal;
+            }
+
+            if (holderMap.size() >= holderMapMaxSize) {
+                throw new RejectedExecutionException("holderMap达到上限:" + holderMapMaxSize + ", 拒绝新增key:" + key);
+            }
+
+            OnceLoadHolder<V> holder = holderMap.computeIfAbsent(key, k -> OnceLoadHolder.<V>builder(() -> dataLoader.load(k))
+                    .maxRetry(maxRetry)
+                    .retrySleepMs(retrySleepMs)
+                    .loadTimeoutMs(loadTimeoutMs)
+                    .enableFallback(enableFallback, fallbackValue)
+                    .failCoolDownMs(failCoolDownMs)
+                    .executor(loadExecutor)
+                    .build());
+
+            try {
+                // 缓存未命中说明旧值已过期，必须强制重新加载；
+                // 否则 holder 里上一次已成功完成的 future 会被复用，导致缓存过期后仍返回旧数据。
+                V val = holder.get(apiAwaitTimeoutMs, true);
+                // 加载期间被 invalidate（holder 已被换掉）就不要再回填缓存，
+                // 否则「主动失效」会被这波迟到的结果又写回旧数据
+                if (holderMap.get(key) == holder) {
+                    cache.put(key, val, cacheExpireMs);
+                    scheduleRemoveHolder(key);
+                }
+                return val;
+            } catch (CancellationException e) {
+                // holder 被重置导致等待的 future 被取消：不把异常抛给接口，重新取一次 holder 再等
+                log.debug("[CacheHelper] key={} 等待中的加载被重置，重试第{}次", key, attempt + 1);
+            }
         }
-
-        if (holderMap.size() >= holderMapMaxSize) {
-            throw new RejectedExecutionException("holderMap达到上限:" + holderMapMaxSize + ", 拒绝新增key:" + key);
-        }
-
-        OnceLoadHolder<V> holder = holderMap.computeIfAbsent(key, k -> OnceLoadHolder.<V>builder(() -> dataLoader.load(k))
-                .maxRetry(maxRetry)
-                .retrySleepMs(retrySleepMs)
-                .loadTimeoutMs(loadTimeoutMs)
-                .enableFallback(enableFallback, fallbackValue)
-                .failCoolDownMs(failCoolDownMs)
-                .executor(loadExecutor)
-                .build());
-
-        // 缓存未命中说明旧值已过期，必须强制重新加载；
-        // 否则 holder 里上一次已成功完成的 future 会被复用，导致缓存过期后仍返回旧数据。
-        V val = holder.get(apiAwaitTimeoutMs, true);
-        cache.put(key, val, cacheExpireMs);
-        scheduleRemoveHolder(key);
-        return val;
+        throw new CancellationException("key=" + key + " 的加载连续被重置，放弃本次查询");
     }
 
     /**
@@ -380,10 +393,15 @@ public class CacheWithOnceLoadHelper<K, V> {
             return f.get(apiAwaitTimeoutMs, TimeUnit.MILLISECONDS);
         }
 
+        /**
+         * 重置 holder：清掉 future 引用，下一次 get 会发起新的加载。
+         * <p>
+         * 这里刻意<b>不</b>调用 {@code future.cancel()}：cancel 并不会中断加载线程
+         * （任务照旧跑完，只是结果被丢弃），却会让所有正在 {@code future.get()} 上
+         * 等待的并发请求抛出 {@link CancellationException}，表现为 /api/rooms 偶发 500。
+         * 旧等待者会正常拿到这一次的结果（get 里已判断 holder 是否被换掉，不会回填缓存）。
+         */
         public synchronized void reset() {
-            if (future != null && !future.isDone()) {
-                future.cancel(true);
-            }
             future = null;
             lastFailTs = 0;
             log.info("[OnceLoad] holder重置，清空冷却时间");

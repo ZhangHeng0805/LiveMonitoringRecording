@@ -169,11 +169,21 @@ function roomNicknameOf(key) {
   return "";
 }
 
+/** 当前会话是否持有有效秘钥令牌（决定能看到全部录像还是只有监听统计） */
+function hasSecretTokenNow() {
+  try {
+    return !!(window.LmrAuth && LmrAuth.isTokenValid(LmrAuth.TOKEN_KIND.SECRET));
+  } catch (e) {
+    return false;
+  }
+}
+
 /** 打开直播记录弹窗 */
 function showFileSelectModal(key) {
   const safeKey = escapeHtml(key);
   const nickname = roomNicknameOf(key);
   const roomHint = (nickname ? nickname + " · " : "") + describeRoomKey(key);
+  const secretReady = hasSecretTokenNow();
   setModalContent(
       "直播记录",
       `${FILE_TREE_STYLE}
@@ -186,6 +196,11 @@ function showFileSelectModal(key) {
           <button id="frxRefresh" class="frx-btn" type="button">
             <i class="fa fa-rotate-right"></i>刷新
           </button>
+          ${secretReady ? "" : `
+          <span class="frx-tip">普通口令：仅显示监听统计，下载录像需操作秘钥</span>
+          <button id="frxUnlock" class="frx-btn" type="button" title="验证操作秘钥后可下载/播放录制文件">
+            <i class="fa fa-key"></i>验证秘钥看录像
+          </button>`}
           <span id="frxMeta" class="frx-meta"></span>
         </div>
         <div id="frxTree" class="frx-tree" data-key="${safeKey}" data-current-page="1" data-page-size="50"></div>
@@ -207,6 +222,30 @@ function showFileSelectModal(key) {
   const treeDom = document.getElementById("frxTree");
   const searchDom = document.getElementById("frxSearch");
   const refreshDom = document.getElementById("frxRefresh");
+
+  // 普通口令 → 验证操作秘钥后重新拉取，列表才会出现录像文件
+  const unlockDom = document.getElementById("frxUnlock");
+  if (unlockDom) {
+    unlockDom.addEventListener("click", async function () {
+      if (!window.LmrAuth) return;
+      unlockDom.disabled = true;
+      try {
+        await LmrAuth.ensureSecretToken(true);
+        treeDom.dataset.currentPage = "1";
+        treeDom.innerHTML = "";
+        treeDom.dataset.total = "0";
+        if (searchDom) searchDom.value = "";
+        const tip = document.querySelector(".frx .frx-tip");
+        if (tip) tip.remove();
+        unlockDom.remove();
+        renderContent(treeDom, "./");
+      } catch (e) {
+        // 用户取消验证：保持普通口令视图，不报错
+      } finally {
+        if (unlockDom.parentNode) unlockDom.disabled = false;
+      }
+    });
+  }
 
   // 搜索：只过滤已加载的条目，避免边搜边请求
   if (searchDom) {

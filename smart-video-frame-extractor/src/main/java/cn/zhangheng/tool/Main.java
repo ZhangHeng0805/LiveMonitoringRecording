@@ -1,27 +1,68 @@
 package cn.zhangheng.tool;
 
+import cn.zhangheng.record.bean.Constant;
+import cn.zhangheng.tool.bean.ExtractResult;
+import cn.zhangheng.tool.bean.FrameCandidate;
+import cn.zhangheng.tool.config.FrameExtractConfig;
 import cn.zhangheng.tool.extractor.VideoFrameExtractor;
-import com.zhangheng.util.TimeUtil;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+/**
+ * 命令行入口。
+ * <pre>
+ * 用法: java -jar smart-video-frame-extractor.jar &lt;视频路径&gt; [输出目录] [最多保留张数]
+ *   可选 -Dffmpeg.path=xxx 指定 ffmpeg 位置
+ * </pre>
+ *
+ * @author: ZhangHeng
+ * @version: 2.0
+ */
 public class Main {
+
+    /** 无参运行时用这个样例做冒烟测试 */
+    private static final String DEFAULT_VIDEO =
+            "D:\\直播录屏\\live-monitor-record\\【星曦向荣】直播监听工具\\抖音\\小兰花[622216334529]\\2026-11-29\\【小兰花】抖音直播录制2026-11-29 23-28-48[小兰花来了].mp4";
+
     public static void main(String[] args) throws Exception {
-//        String video="http://pull-flv-gravity-l11.douyincdn.com/stage/stream-119563463939588241_or4.flv?expire=1782239328&sign=aa3d82399fefd0cc90560d15d43f126a&exp_hrchy=w1&arch_hrchy=w1&major_anchor_level=common&unique_id=stream-119563463939588241_145_flv_or4&t_id=037-2026061702284896B9F08B8C601444B5BB-FxUDdy";
-        String videoSource = "D:\\直播录屏\\live-monitor-record\\【星曦向荣】直播监听工具\\抖音\\[兰小美]\\2026-06-17\\【兰小美】抖音直播录制2026-06-17 00-23-14[客官，进来坐坐呀～].mp4";
-//        String videoSource = "D:\\直播录屏\\live-monitor-record\\【星曦向荣】直播监听工具\\抖音\\[小兰花]\\2026-06-17\\2026-06-11(2).mp4";
-//        String videoSource = "F:\\视频\\抖音\\小兰花\\2025-11-16.mp4";
+        String videoSource = args.length > 0 ? args[0] : DEFAULT_VIDEO;
         Path videoPath = Paths.get(videoSource);
         Path parent = videoPath.getParent();
-        String resultDir = Paths.get(parent.toString(), "video_frames").toString();
+
+        String resultDir = args.length > 1
+                ? args[1]
+                : Paths.get(parent == null ? "." : parent.toString(), "video_frames").toString();
         String tempDir = Paths.get(resultDir, "temp_frames").toString();
-        System.out.println(tempDir);
-        System.out.println(resultDir);
+
+        FrameExtractConfig config = new FrameExtractConfig();
+        config.setFfmpegPath(System.getProperty("ffmpeg.path", Constant.FFmpegExePath));
+        if (args.length > 2) {
+            config.setMaxFrames(Integer.parseInt(args[2]));
+        }
+        // 采样间隔 <=0 表示按视频时长自动选择
+        config.setSampleIntervalSeconds(0);
+
+        System.out.println("视频: " + videoSource);
+        System.out.println("输出: " + resultDir);
+
         long sta = System.currentTimeMillis();
-        VideoFrameExtractor extractor = new VideoFrameExtractor(videoSource, tempDir, resultDir);
-        extractor.setFrameStepSecond(2);//自动根据视频时长设置
-        extractor.run();
-        System.out.println("总耗时：" + TimeUtil.formatMS((int) (System.currentTimeMillis() - sta)));
+        ExtractResult result = new VideoFrameExtractor(videoSource, tempDir, resultDir)
+                .setConfig(config)
+                .run();
+
+        System.out.println("---------------- 结果 ----------------");
+        System.out.println("时长(ms): " + result.getDurationMs() + "  分辨率: " + result.getWidth() + "x" + result.getHeight());
+        System.out.println("采样方式: " + result.getSamplingMode() + "  间隔: " + result.getIntervalSeconds() + "s");
+        System.out.println("采样: " + result.getSampledCount() + "  合格: " + result.getValidCount()
+                + "  镜头: " + result.getShotCount() + "  输出: " + result.getSavedCount());
+        for (FrameCandidate f : result.getFrames()) {
+            System.out.printf("  %s  score=%.1f  sharp=%.1f  face=%d%n",
+                    f.timeLabel(), f.getMetrics().getScore(), f.getMetrics().getSharpness(), f.getMetrics().getFaceCount());
+        }
+        if (result.getReportPath() != null) {
+            System.out.println("报告: " + result.getReportPath());
+        }
+        System.out.println("总耗时: " + (System.currentTimeMillis() - sta) + "ms");
     }
 }

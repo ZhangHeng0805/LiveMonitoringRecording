@@ -50,14 +50,14 @@ function createRoomHeadElement(item) {
                 <div class="lml-card-head">
                     <div class="lml-author">
                         ${isRemoteImageUrl(room.avatar)
-                            ? `<img src="${safeUrl(room.avatar)}" alt="${escapeHtml(room.nickname || "未知主播")}" class="lml-avatar" loading="lazy" referrerpolicy="no-referrer">`
+                            ? `<img src="${safeUrl(room.avatar)}" alt="${escapeHtml(room.nickname || "未知主播")}" class="lml-avatar" loading="lazy" referrerpolicy="no-referrer" data-lml="avatar">`
                             : `<div class="lml-avatar"><i class="fa fa-user"></i></div>`}
                         <div class="lml-author-meta">
                             <h3 class="lml-nickname" title="${escapeHtml(room.nickname || "未知主播")}">${escapeHtml(room.nickname || "未知主播")}</h3>
                             <div class="lml-chips">
                                 <span class="lml-chip is-platform ${PLATFORM_CHIP_CLASS[room.platform] || ""}">${escapeHtml(platformName[room.platform] || "未知平台")}</span>
                                 <span class="lml-chip">房间ID ${escapeHtml(room.id || "未知")}</span>
-                                <span class="lml-chip">更新于 ${formatDateSafe(room.updateTime)} · 频率 ${delay ? escapeHtml(delay) + "s" : "未知"}</span>
+                                <span class="lml-chip" data-lml="update-chip">更新于 ${formatDateSafe(room.updateTime)} · 频率 ${delay ? escapeHtml(delay) + "s" : "未知"}</span>
                             </div>
                         </div>
                     </div>
@@ -130,63 +130,21 @@ function createLivingStatsGridItems(room) {
         + livingStatItem("fa-heart", "点赞数", likes, "is-like", "is-like");
 }
 
-// 创建直播中房间元素
-function createLivingRoomElement(item, index) {
-    const room = item.room || {};
+// 封面上的观众数：B站取在线人数，抖音取“x.x万”字符串，快手不公开在线人数
+function getDisplayViewers(room) {
+    if (room.platform === "Bili") return room.onlineCount || 0;
+    if (room.platform === "DouYin") return room.userCountStr || 0;
+    return 0;
+}
+
+// 录制信息块：抽成独立函数，卡片重建时复用；刷新时只改其中可变的字段文本
+function createRecordHtml(item) {
     const recorder = item.recorder || {};
-    const key = escapeHtml(item.key);
-    // 弹幕录制：抖音、B 站支持，标识取运行时真实状态（弹幕连接是否在跑）
-    const subtitleSupported = item.subtitleSupported !== undefined ? !!item.subtitleSupported : (room.platform === "DouYin" || room.platform === "Bili");
-    const subtitleOn = subtitleSupported && !!item.isOpenSubtitle;
-
-    // 创建元素
-    const div = document.createElement("div");
     const isRecord = !!recorder.isRecord;
-    // 已提交创建、尚未进入运行状态的启动空窗期
     const recordPending = !isRecord && (!!recorder.pending || !!item.recordPending);
-    div.className = "lml-card is-live" + (isRecord ? " is-recording" : "");
-    div.dataset.key = item.key;
-    div.dataset.search = buildSearchText(item);
-    div.style.animationDelay = `${Math.min(index, 10) * 0.04}s`;
-
-    // 统一信息网格（开始时间、当前在线、最高在线、总观看、点赞数）
-    let infoGridItems = createLivingStatsGridItems(room);
-
-    // 确定当前显示的观众数（用于封面显示）
-    let displayViewers = 0;
-    //纯享播放按钮
-    let platVideoButton = getPlayVideoSelectButton("纯享播放", room.streams);
-    if (room.platform === "Bili") {
-        displayViewers = room.onlineCount || 0;
-        // B 站 CDN 校验 Referer，直接用 FLVPlayer 会 403；
-        // 这里走本机 /proxy 补 Referer，并使用 AVC FLV 播放流（flv.js 不支持 HEVC/HLS）
-        platVideoButton = getPlayVideoSelectButton("纯享播放", room.playStreams, true);
-    } else if (room.platform === "DouYin") {
-        displayViewers = room.userCountStr || 0;
-    }
-    div.innerHTML = `${createRoomHeadElement(item)}
-                    ${renderRoomHealthStrip(item.key)}
-                    <div class="lml-card-body">
-                        <!-- 直播封面与信息 -->
-                        <div class="lml-main" title="${escapeHtml(room.statistics || "")}">
-                            <div class="lml-cover">
-                                ${room.cover
-                                    ? `<img src="${safeUrl(room.cover)}" alt="直播封面" loading="lazy" referrerpolicy="no-referrer">`
-                                    : `<div class="lml-cover-empty"><i class="fa fa-television"></i></div>`}
-                                <div class="viewer-count">${formatNumber(displayViewers)} 观众</div>
-                            </div>
-
-                            <div class="lml-detail">
-                                <h4 class="lml-room-title" title="${escapeHtml(room.title || "无标题")}">${escapeHtml(room.title || "无标题")}</h4>
-                                <div class="lml-info-grid is-live-stats">
-                                    ${infoGridItems}
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 录制信息 -->
-                        <div class="lml-record ${isRecord ? "is-recording" : ""}">
-                            <div class="lml-record-head">
+    const subtitleSupported = item.subtitleSupported !== undefined ? !!item.subtitleSupported : (item.room && (item.room.platform === "DouYin" || item.room.platform === "Bili"));
+    const subtitleOn = subtitleSupported && !!item.isOpenSubtitle;
+    return `<div class="lml-record-head">
                                 <span class="lml-record-name">
                                     <i class="fa fa-film"></i>录制状态: ${isRecord ? escapeHtml(recorder.definition || "-") : (recordPending ? "启动中" : "未开启录制")}
                                 </span>
@@ -198,16 +156,75 @@ function createLivingRoomElement(item, index) {
                                 </span>` : ""}
                             </div>
                             ${isRecord ? `<div class="lml-record-grid">
-                                ${infoItem("fa-clock-o", `<span class="record-time">${escapeHtml(recordField(recorder.msg, 0))}</span>`)}
-                                ${infoItem("fa-file-video-o", escapeHtml(recordField(recorder.msg, 1)))}
-                                ${infoItem("fa-film", escapeHtml(recordField(recorder.msg, 2)))}
-                                ${infoItem("fa-signal", escapeHtml(recordField(recorder.msg, 3)))}
+                                ${infoItem("fa-clock-o", `<span class="record-time" data-lml="rec-field" data-idx="0">${escapeHtml(recordField(recorder.msg, 0))}</span>`)}
+                                ${recordItem("fa-file-video-o", 1, recordField(recorder.msg, 1))}
+                                ${recordItem("fa-film", 2, recordField(recorder.msg, 2))}
+                                ${recordItem("fa-signal", 3, recordField(recorder.msg, 3))}
                             </div>
 
                             <div class="lml-path" title="${escapeHtml(recorder.path || "无路径信息")}">
                                 <i class="fa fa-folder-open"></i>
                                 <span>保存路径: ${escapeHtml(recorder.path || "无路径信息")}</span>
-                            </div>` : ""}
+                            </div>` : ""}`;
+}
+
+// 录制信息里可单独更新的字段（时长/大小/帧率/码率），刷新时只改文本，不重建整块
+function recordItem(icon, index, value) {
+    return `<div class="lml-info-item">
+                <i class="fa ${icon}"></i>
+                <span data-lml="rec-field" data-idx="${index}">${escapeHtml(value)}</span>
+            </div>`;
+}
+
+// 创建直播中房间元素
+function createLivingRoomElement(item, index) {
+    const room = item.room || {};
+    const recorder = item.recorder || {};
+    const key = escapeHtml(item.key);
+    // 弹幕录制：抖音、B 站支持，标识取运行时真实状态（弹幕连接是否在跑）
+    const subtitleSupported = item.subtitleSupported !== undefined ? !!item.subtitleSupported : (room.platform === "DouYin" || room.platform === "Bili");
+
+    // 创建元素
+    const div = document.createElement("div");
+    const isRecord = !!recorder.isRecord;
+    div.className = "lml-card is-live" + (isRecord ? " is-recording" : "");
+    div.dataset.key = item.key;
+    div.dataset.search = buildSearchText(item);
+    div.style.animationDelay = `${Math.min(index, 10) * 0.04}s`;
+
+    // 统一信息网格（开始时间、当前在线、最高在线、总观看、点赞数）
+    let infoGridItems = createLivingStatsGridItems(room);
+
+    // 纯享播放按钮
+    let platVideoButton = getPlayVideoSelectButton("纯享播放", room.streams);
+    if (room.platform === "Bili") {
+        // B 站 CDN 校验 Referer，直接用 FLVPlayer 会 403；
+        // 这里走本机 /proxy 补 Referer，并使用 AVC FLV 播放流（flv.js 不支持 HEVC/HLS）
+        platVideoButton = getPlayVideoSelectButton("纯享播放", room.playStreams, true);
+    }
+    div.innerHTML = `${createRoomHeadElement(item)}
+                    ${renderRoomHealthStrip(item.key)}
+                    <div class="lml-card-body">
+                        <!-- 直播封面与信息 -->
+                        <div class="lml-main" data-lml="main" title="${escapeHtml(room.statistics || "")}">
+                            <div class="lml-cover">
+                                ${room.cover
+                                    ? `<img src="${safeUrl(room.cover)}" alt="直播封面" loading="lazy" referrerpolicy="no-referrer" data-lml="cover">`
+                                    : `<div class="lml-cover-empty"><i class="fa fa-television"></i></div>`}
+                                <div class="viewer-count" data-lml="viewers">${formatNumber(getDisplayViewers(room))} 观众</div>
+                            </div>
+
+                            <div class="lml-detail">
+                                <h4 class="lml-room-title" title="${escapeHtml(room.title || "无标题")}">${escapeHtml(room.title || "无标题")}</h4>
+                                <div class="lml-info-grid is-live-stats" data-lml="stats">
+                                    ${infoGridItems}
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 录制信息 -->
+                        <div class="lml-record ${isRecord ? "is-recording" : ""}" data-lml="record">
+                            ${createRecordHtml(item)}
                         </div>
                         <!-- 操作按钮：常用动作平铺，低频/危险动作收进「更多」下拉 -->
                         <div class="lml-actions">
@@ -219,16 +236,16 @@ function createLivingRoomElement(item, index) {
                                 <i class="fa fa-folder is-folder"></i><span>直播记录</span>
                             </button>
                             <span class="lml-actions-spacer"></span>
-                            ${subtitleSupported ? `<button type="button" data-act="subtitle" data-key="${key}" data-flag="${!subtitleOn}"
-                                    class="lml-act ${subtitleOn ? "is-off" : "is-on"}" title="弹幕录制${subtitleOn ? "进行中，点击停止" : "未开启，点击开始"}">
-                                <i class="fa ${subtitleOn ? "fa-comment-o" : "fa-commenting"}"></i>
-                                <span>${subtitleOn ? "停止弹幕" : "开启弹幕"}</span>
+                            ${subtitleSupported ? `<button type="button" data-act="subtitle" data-key="${key}" data-flag="${!subtitleOn(item)}"
+                                    class="lml-act ${subtitleOn(item) ? "is-off" : "is-on"}" title="弹幕录制${subtitleOn(item) ? "进行中，点击停止" : "未开启，点击开始"}">
+                                <i class="fa ${subtitleOn(item) ? "fa-comment-o" : "fa-commenting"}"></i>
+                                <span>${subtitleOn(item) ? "停止弹幕" : "开启弹幕"}</span>
                             </button>` : ""}
                             <button type="button" data-act="record" data-key="${key}" data-flag="${!isRecord}"
-                                    class="lml-act ${isRecord ? "is-off" : "is-on"}" ${recordPending ? "disabled" : ""}
-                                    title="${recordPending ? "录制正在启动，请稍候" : (isRecord ? "停止当前录制" : "开始录制当前直播")}">
-                                <i class="fa ${isRecord ? "fa-stop" : (recordPending ? "fa-spinner fa-pulse" : "fa-video-camera")}"></i>
-                                <span>${isRecord ? "停止录制" : (recordPending ? "录制启动中" : "开始录制")}</span>
+                                    class="lml-act ${isRecord ? "is-off" : "is-on"}" ${(!isRecord && (!!recorder.pending || !!item.recordPending)) ? "disabled" : ""}
+                                    title="${(!isRecord && (!!recorder.pending || !!item.recordPending)) ? "录制正在启动，请稍候" : (isRecord ? "停止当前录制" : "开始录制当前直播")}">
+                                <i class="fa ${isRecord ? "fa-stop" : ((!!recorder.pending || !!item.recordPending) ? "fa-spinner fa-pulse" : "fa-video-camera")}"></i>
+                                <span>${isRecord ? "停止录制" : ((!!recorder.pending || !!item.recordPending) ? "录制启动中" : "开始录制")}</span>
                             </button>
                             <div class="lml-more">
                                 <button type="button" class="lml-act lml-more-toggle" data-more-toggle="1" title="更多操作">
@@ -249,6 +266,12 @@ function createLivingRoomElement(item, index) {
                         </div>
                     </div>`;
     return div;
+}
+
+// 弹幕开关是否开启（兼容后端只给 isOpenSubtitle 的情况）
+function subtitleOn(item) {
+    const supported = item.subtitleSupported !== undefined ? !!item.subtitleSupported : true;
+    return supported && !!item.isOpenSubtitle;
 }
 
 // 创建未直播房间元素
@@ -286,7 +309,7 @@ function createNotLivingRoomElement(item, index) {
                         <div class="lml-main">
                             <div class="lml-cover">
                                 ${room.cover
-                                    ? `<img src="${safeUrl(room.cover)}" alt="直播封面" loading="lazy" referrerpolicy="no-referrer">`
+                                    ? `<img src="${safeUrl(room.cover)}" alt="直播封面" loading="lazy" referrerpolicy="no-referrer" data-lml="cover">`
                                     : `<div class="lml-cover-empty"><i class="fa fa-television"></i></div>`}
                             </div>
 
@@ -337,7 +360,7 @@ function getPlayVideoSelectButton(title, options, biliProxy) {
     if (!options || typeof options !== "object" || Object.keys(options).length === 0) {
         return "";
     }
-    let html = `<div class="lml-drop">
+    let html = `<div class="lml-drop" data-lml="play">
                         <button type="button" class="lml-drop-toggle">
                             ${escapeHtml(title)}
                             <i class="fa fa-chevron-down"></i>
@@ -373,6 +396,124 @@ function getPlayVideoSelectButton(title, options, biliProxy) {
     });
     html += `</div></div>`;
     return html;
+}
+
+/* ==========================================================================
+ * 增量刷新
+ * 房间列表每 30 秒拉一次，在线人数、点赞、录制时长这些字段每轮都在变；
+ * 如果拿整份 JSON 当指纹，指纹永远不同，列表就会每 30 秒整体重建一次：
+ * 封面重新加载、滚动位置跳动、入场动画重播、「更多」菜单被关掉。
+ * 这里把“结构字段”和“易变字段”分开：
+ * - 结构变了（上下播、开关录制、标题/清晰度变化）→ updateUI 整块重建；
+ * - 只是数值变了 → patchRoomCards 原地更新，不动 DOM 结构和图片节点。
+ * ========================================================================== */
+
+// 结构指纹：不含在线人数、点赞、录制进度、更新时间、统计文案、封面/头像 URL
+function buildRoomsSignature(list) {
+    return JSON.stringify(list.map(function (item) {
+        const room = item.room || {};
+        const recorder = item.recorder || {};
+        const setting = room.setting || {};
+        return [
+            item.key,
+            item["room-status"],
+            !!room.living,
+            !!item.isRunning,
+            room.platform || "",
+            room.nickname || "",
+            room.id || "",
+            room.title || "",
+            room.roomUrl || "",
+            Object.keys(room.streams || {}).join("|"),
+            Object.keys(room.playStreams || {}).join("|"),
+            setting.delayIntervalSec,
+            !!setting.isNotice,
+            item.subtitleSupported !== undefined ? !!item.subtitleSupported : null,
+            !!item.isOpenSubtitle,
+            !!recorder.isRecord,
+            !!recorder.pending,
+            !!item.recordPending,
+            recorder.definition || "",
+            recorder.path || "",
+        ];
+    }));
+}
+
+// 原地更新卡片上的易变字段；结构变化交给 updateUI 重建
+function patchRoomCards(list) {
+    const byKey = new Map();
+    document
+        .querySelectorAll("#living-rooms-container .lml-card, #not-living-rooms-container .lml-card")
+        .forEach(function (card) {
+            if (card.dataset.key) byKey.set(card.dataset.key, card);
+        });
+
+    list.forEach(function (item) {
+        const card = byKey.get(item.key);
+        if (!card) return;
+        const isLive = item["room-status"] === "LIVING";
+        // 直播状态切换会改变卡片结构（录制区、下拉菜单都不同），交给下一次整体渲染
+        if (isLive !== card.classList.contains("is-live")) return;
+
+        const room = item.room || {};
+        card.dataset.search = buildSearchText(item);
+
+        const updateChip = card.querySelector('[data-lml="update-chip"]');
+        if (updateChip) {
+            const delay = room.setting && room.setting.delayIntervalSec;
+            updateChip.textContent = "更新于 " + formatDateSafe(room.updateTime)
+                + " · 频率 " + (delay ? delay + "s" : "未知");
+        }
+
+        const avatar = card.querySelector('[data-lml="avatar"]');
+        if (avatar && room.avatar) {
+            // setAttribute 不走 HTML 解析，必须用未转义的原始 URL：
+            // 用 safeUrl 会把 &amp; 原样写进属性，下次请求带着错参数（签名 URL 直接 403）
+            const next = safeUrlRaw(room.avatar);
+            if (avatar.getAttribute("src") !== next) avatar.setAttribute("src", next);
+        }
+        const cover = card.querySelector('[data-lml="cover"]');
+        if (cover && room.cover) {
+            const next = safeUrlRaw(room.cover);
+            if (cover.getAttribute("src") !== next) cover.setAttribute("src", next);
+        }
+        if (!isLive) return;
+
+        const main = card.querySelector('[data-lml="main"]');
+        if (main) main.setAttribute("title", room.statistics || "");
+
+        const viewers = card.querySelector('[data-lml="viewers"]');
+        if (viewers) viewers.textContent = formatNumber(getDisplayViewers(room)) + " 观众";
+
+        const stats = card.querySelector('[data-lml="stats"]');
+        if (stats) stats.innerHTML = createLivingStatsGridItems(room);
+
+        const record = card.querySelector('[data-lml="record"]');
+        if (record) {
+            const isRecord = !!(item.recorder && item.recorder.isRecord);
+            record.classList.toggle("is-recording", isRecord);
+            // 只写文本节点：不重建录制区，避免每 30 秒打断用户选中/复制保存路径
+            const msg = item.recorder && item.recorder.msg;
+            record.querySelectorAll('[data-lml="rec-field"]').forEach(function (el) {
+                const next = recordField(msg, Number(el.dataset.idx));
+                if (el.textContent !== next) el.textContent = next;
+            });
+        }
+
+        // 流地址可能带时效签名，每轮都按最新数据重算下拉项，但不重建整张卡片
+        const play = card.querySelector('[data-lml="play"]');
+        if (play) {
+            const isBili = room.platform === "Bili";
+            const html = getPlayVideoSelectButton("纯享播放", isBili ? room.playStreams : room.streams, isBili);
+            if (html) {
+                const holder = document.createElement("div");
+                holder.innerHTML = html;
+                const next = holder.firstElementChild;
+                // 内容没变就不替换节点，避免鼠标正停在下拉上时被刷新打断
+                if (next && next.innerHTML !== play.innerHTML) play.replaceWith(next);
+            }
+        }
+    });
 }
 
 /* ==========================================================================

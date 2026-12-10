@@ -7,13 +7,12 @@ import cn.zhangheng.common.cache.CacheWithOnceLoadHelper;
 import cn.zhangheng.douyin.bean.work.DouYinWork;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.RoomSetting;
-import cn.zhangheng.record.httpServer.annotation.OperationLog;
-import cn.zhangheng.record.httpServer.router.AnnotationHandler;
-import cn.zhangheng.record.httpServer.router.AuthPolicy;
-import cn.zhangheng.record.httpServer.router.Endpoint;
-import cn.zhangheng.record.httpServer.router.RateLimit;
-import cn.zhangheng.record.httpServer.router.RequestContext;
-import cn.zhangheng.record.httpServer.util.HandlerUtils;
+import cn.zhangheng.record.http_server.annotation.OperationLog;
+import cn.zhangheng.record.http_server.router.AnnotationHandler;
+import cn.zhangheng.record.http_server.router.AuthPolicy;
+import cn.zhangheng.record.http_server.router.Endpoint;
+import cn.zhangheng.record.http_server.router.RateLimit;
+import cn.zhangheng.record.http_server.router.RequestContext;
 import cn.zhangheng.record.record.Recorder;
 import cn.zhangheng.douyin.browser.DouYinVideoParse;
 import cn.zhangheng.lmr.FileModeMain;
@@ -149,7 +148,7 @@ public class ApiHandler extends AnnotationHandler {
                 Map<String, Object> record = new HashMap<>();
                 record.put("msg", recorder.getProgressMsg());
                 record.put("definition", recorder.getDefinition());
-                record.put("path", recorder.getSaveFilePath());
+                record.put("path", recorder.getCurrentFilePath());
                 record.put("isRecord", recorder.isRunning());
                 // 已提交创建、还没进入运行状态
                 record.put("pending", main.getMonitorMain().isRecordPending());

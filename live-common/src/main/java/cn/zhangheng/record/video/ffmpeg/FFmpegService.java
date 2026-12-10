@@ -27,6 +27,9 @@ public abstract class FFmpegService {
     protected Process process;
     @Getter
     private volatile boolean isRunning;
+    /** 是否由 stop() 主动结束：用于区分“用户/程序主动停止”和“ffmpeg 自己异常退出” */
+    @Getter
+    private volatile boolean stopRequested;
     protected final String ffmpegExePath;
     private final List<String> commands;
 
@@ -90,6 +93,7 @@ public abstract class FFmpegService {
     }
 
     public void stop(boolean force) {
+        stopRequested = true;
         isRunning = false;
         if (process != null && process.isAlive()) {
             if (force) {

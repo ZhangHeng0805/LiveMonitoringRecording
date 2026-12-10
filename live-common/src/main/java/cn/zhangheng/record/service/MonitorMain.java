@@ -28,6 +28,7 @@ import cn.zhangheng.record.util.NotificationUtil;
 import cn.zhangheng.record.util.RoomUtils;
 import cn.zhangheng.record.util.TrayIconUtil;
 import cn.zhangheng.record.video.FlvToMp4;
+import cn.zhangheng.record.video.FlvTranscodeQueue;
 import com.zhangheng.file.FileUtil;
 import com.zhangheng.util.EncryptUtil;
 import com.zhangheng.util.ThrowableUtil;
@@ -44,6 +45,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -97,6 +99,11 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
      * 避免抖音实时码率/档位抖动（例如原画、蓝光来回出现）导致录制反复重启、切成多个文件
      */
     private static final int QUALITY_SWITCH_CONFIRM_COUNT = 3;
+    /**
+     * 不支持分段的录制器（FFmpegFlvRecorder）单文件上限：超过就停掉重开一个新文件。
+     * 会自己分段的录制器读 {@link Recorder#getSegmentLimitBytes()}，不受这里影响。
+     */
+    private static final long MAX_SINGLE_FILE_BYTES = 15L * 1024 * 1024 * 1024;
     /** 当前观察中的候选清晰度 */
     private volatile String pendingDefinition;
     /** 候选清晰度已连续确认一致的次数 */
@@ -108,7 +115,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     protected AtomicBoolean recordFlag = new AtomicBoolean(false);
     @Getter
     protected R room;
-    protected FlvToMp4 flvToMp4;
+    /** 本房间最近一次提交的转码任务：只用于停止监听时判断「真在转码」要不要等，排队中的不阻塞 */
+    private volatile Future<?> transcodeFuture;
     private final CountPolicy monitorRetryPolicy = new AppendCountPolicy(1, 1, 10);
     private final AppendCountPolicy recordRetryPolicy = new AppendCountPolicy(1, 1, 10);
     private final FixedCountPolicy recorderWaitPolicy = new FixedCountPolicy(500);
@@ -147,6 +155,19 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             }
         }
         return service;
+    }
+
+    /**
+     * 告警冷却作用域：平台:房间号，与健康探针的 key 保持一致。
+     * 冷却表改为进程级后必须按房间区分，否则「直播通知|live-start|」「监听通知|record-error|」
+     * 这类 source 为空的告警会被所有房间共用，互相压制。
+     */
+    private String alertScope(R target) {
+        if (target == null) {
+            return null;
+        }
+        String platform = target.getPlatform() == null ? "" : target.getPlatform().getName();
+        return platform + ":" + target.getId();
     }
 
     /**
@@ -202,7 +223,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         snapshot.setRecorderPresent(current != null);
         snapshot.setRecorderRunning(current != null && current.isRunning());
         if (current != null) {
-            snapshot.setSaveFilePath(current.getSaveFilePath());
+            // 分段录制时 saveFilePath 只是第一段，这里用当前正在写的分段
+            snapshot.setSaveFilePath(current.getCurrentFilePath());
             snapshot.setSizeBytes(Math.max(0L, current.getDownloadSize()));
             snapshot.setTimeMs(Math.max(0L, current.getTimeMs()));
             snapshot.setRecorderStartMs(current.getStartTime() == null ? 0L : current.getStartTime());
@@ -615,9 +637,13 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     String tooltip = "【" + recorder.getDefinition() + "】" + recorder.getProgressMsg();
                     trayIconUtil.setToolTip(statistics + "\n" + tooltip);
                     log.info(tooltip);
-                    if (recorder.getDownloadSize() > 15L * 1024 * 1024 * 1024) {
+                    // 只有「自己不会分段」的录制器（FFmpegFlvRecorder）才需要按单文件大小停录重开；
+                    // FlvStreamRecorder 内部按 tag/关键帧切 15GB 分段，累计大小超阈值时不能停，
+                    // 否则第一段刚切完就被这里误停
+                    if (recorder.getSegmentLimitBytes() <= 0
+                            && recorder.getDownloadSize() > MAX_SINGLE_FILE_BYTES) {
                         recorder.stop(false);
-                        log.info("录制文件大小超过15G，自动结束录制");
+                        log.info("单个录制文件超过{}，自动结束录制并重新开录", MAX_SINGLE_FILE_BYTES / 1024 / 1024 / 1024 + "G");
                     }
                 } else {
                     trayIconUtil.setToolTip(statistics);
@@ -676,41 +702,78 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         // 转码线程里要引用，必须拿到 effectively final 的副本
         final long fileSize = totalBytes > 0 ? totalBytes : size;
 
-        if (setting.isConvertFlvToMp4()) {
+        if (!setting.isConvertFlvToMp4()) {
+            recordOriginalFile(path, fileSize, durationMs, definition);
+            return;
+        }
+
+        final FlvToMp4 converter;
+        try {
+            // ffmpeg 路径缺失时构造器直接抛 IllegalArgumentException：
+            // 必须在提交任务前就拿到实例，不能把 null 留到子线程里再 NPE
+            converter = new FlvToMp4(setting.getFfmpegPath());
+        } catch (IllegalArgumentException e) {
+            log.warn("转码不可用（{}），直接按原文件登记：{}", e.getMessage(), path);
+            recordOriginalFile(path, fileSize, durationMs, definition);
+            return;
+        }
+
+        final String output = path.substring(0, path.lastIndexOf(".")) + ".mp4";
+        final String taskName = (room.getNickname() == null ? room.getId() : room.getNickname())
+                + "-" + Paths.get(path).getFileName();
+        Future<?> future = FlvTranscodeQueue.submit(taskName, () -> {
+            boolean convert;
             try {
-                flvToMp4 = new FlvToMp4(setting.getFfmpegPath());
-            } catch (IllegalArgumentException e) {
-                log.warn(e.getMessage());
+                convert = converter.convert(path, output);
+            } catch (Throwable t) {
+                log.error("转码任务异常：{}", ThrowableUtil.getAllCauseMessage(t));
+                convert = false;
             }
-            trayIconUtil.setToolTip("录制文件: " + path + " 视频转码中...");
-            Thread thread = new Thread(() -> {
-                String output = path.substring(0, path.lastIndexOf(".")) + ".mp4";
-                boolean convert = flvToMp4.convert(path, output);
-                if (convert) {
-                    Thread.currentThread().setName(room.getNickname() + "-FlvToMp4-" + room.getPlatform().name());
-                    try {
-                        log.debug("FlvToMp4视频转换完成！源文件：{} 放入回收站", path);
-                        FileTrashUtil.deleteOrMoveToTrash(srcPath);
-                        // 只记录最终产物（mp4），避免同一段录像在历史里出现 flv/mp4 两条
-                        long outSize = -1;
-                        try {
-                            outSize = Files.size(Paths.get(output));
-                        } catch (IOException ignore) {
-                        }
-                        SessionRecorder.recordFile(room, output, outSize, durationMs, definition);
-                        trayIconUtil.notifyMessage("录制文件保存路径：" + output);
-                    } catch (IOException e) {
-                        log.error("FlvToMp4视频转换完成后删除源文件失败！" + ThrowableUtil.getAllCauseMessage(e));
-                    }
-                } else {
-                    // 转码失败：源文件还在，按原文件记录，避免历史里丢掉这一段
-                    SessionRecorder.recordFile(room, path, fileSize, durationMs, definition);
-                }
-            });
-            thread.start();
-        } else {
+            if (!convert) {
+                // 转码失败：源文件还在，按原文件记录，避免历史里丢掉这一段
+                recordOriginalFile(path, fileSize, durationMs, definition);
+                return;
+            }
+            try {
+                log.debug("FlvToMp4视频转换完成！源文件：{} 放入回收站", path);
+                FileTrashUtil.deleteOrMoveToTrash(srcPath);
+            } catch (Exception e) {
+                // 源文件没清理掉：仍按原文件登记，历史里不能少这一段
+                log.error("FlvToMp4视频转换完成后清理源文件失败，按原文件登记：" + ThrowableUtil.getAllCauseMessage(e));
+                recordOriginalFile(path, fileSize, durationMs, definition);
+                return;
+            }
+            // 只记录最终产物（mp4），避免同一段录像在历史里出现 flv/mp4 两条
+            long outSize = -1;
+            try {
+                outSize = Files.size(Paths.get(output));
+            } catch (IOException ignore) {
+            }
+            try {
+                SessionRecorder.recordFile(room, output, outSize, durationMs, definition);
+                trayIconUtil.notifyMessage("录制文件保存路径：" + output);
+            } catch (Exception e) {
+                // 源文件已清理，这里失败只能记日志，不能再登记原路径
+                log.error("MP4 登记历史失败：{}，{}", output, ThrowableUtil.getAllCauseMessage(e));
+            }
+        });
+        if (future == null) {
+            // 队列已满：不排队等待，直接按原文件登记，宁可晚点转也不能丢录像
+            recordOriginalFile(path, fileSize, durationMs, definition);
+            return;
+        }
+        transcodeFuture = future;
+        trayIconUtil.setToolTip("录制文件: " + path + " 视频转码中...");
+    }
+
+    /** 不转码/转码不可用时：直接登记原始 flv，并提示保存路径 */
+    private void recordOriginalFile(String path, long fileSize, long durationMs, String definition) {
+        try {
             SessionRecorder.recordFile(room, path, fileSize, durationMs, definition);
             trayIconUtil.notifyMessage("录制文件保存路径：" + path);
+        } catch (Exception e) {
+            // 转码队列线程里抛异常会被 FutureTask 吞掉，这里必须自己记日志
+            log.error("录像登记历史失败：{}，{}", path, ThrowableUtil.getAllCauseMessage(e));
         }
     }
 
@@ -733,6 +796,12 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             }
 
             @Override
+            public void recorderSegment(String saveFilePath, long totalBytes, long totalDurationMS) {
+                // 按大小分段：非末尾分段写完就先转码/入库，录制继续，不用等整场结束
+                completeRecordFile(saveFilePath, totalBytes, totalDurationMS, currentDefinition());
+            }
+
+            @Override
             public void recorderError(Throwable throwable, String saveFilePath) {
                 log.error("FLV录制中发生异常：{}", ThrowableUtil.getAllCauseMessage(throwable));
                 completeRecordFile(saveFilePath, -1L, -1L, currentDefinition());
@@ -745,7 +814,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                         "录制中断 · " + (room.getNickname() == null ? room.getId() : room.getNickname()),
                         "录制过程发生异常：" + ThrowableUtil.getAllCauseMessage(throwable) + "\n"
                                 + "文件：" + saveFilePath + "\n"
-                                + "已按退避策略安排自动重试，若短时间内反复出现会再发一条严重告警。");
+                                + "已按退避策略安排自动重试，若短时间内反复出现会再发一条严重告警。",
+                        null, alertScope(room));
                 if (isRunning.get()) {
                     long retryDelay = TimeSleepUtil.nextDelay(recordRetryPolicy);
                     if (retryDelay >= 10) {
@@ -773,7 +843,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 alertService().send(AlertLevel.WARN, AlertService.MONITOR_CATEGORY, "record-start-fail",
                         "录制启动失败 · " + (room.getNickname() == null ? room.getId() : room.getNickname()),
                         "创建/启动录制器失败：" + ThrowableUtil.getAllCauseMessage(e) + "\n"
-                                + "会在下一个监听周期自动重试，若持续失败请检查直播流与录制目录。");
+                                + "会在下一个监听周期自动重试，若持续失败请检查直播流与录制目录。",
+                        null, alertScope(room));
             }
 
             @Override
@@ -1049,10 +1120,13 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             recorderTask.shutdown();
             recorderTask = null;
         }
-        if (flvToMp4 != null) {
+        Future<?> pendingTranscode = transcodeFuture;
+        transcodeFuture = null;
+        if (FlvTranscodeQueue.isRunning(pendingTranscode)) {
+            // 只等「真在转码」的这一段；排队中的任务不该阻塞停止接口
             // 转码只是收尾动作，不能无限等待：万一 ffmpeg 僵死，停止接口会被长期挂住
             long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
-            while (flvToMp4.isRunning() && System.currentTimeMillis() < deadline) {
+            while (!pendingTranscode.isDone() && System.currentTimeMillis() < deadline) {
                 try {
                     TimeUnit.SECONDS.sleep(1);
                 } catch (InterruptedException e) {
@@ -1060,10 +1134,9 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                     break;
                 }
             }
-            if (flvToMp4.isRunning()) {
+            if (!pendingTranscode.isDone()) {
                 log.warn("等待FLV转MP4结束超时(10s)，跳过等待，继续停止流程");
             }
-            flvToMp4 = null;
         }
     }
 
@@ -1152,7 +1225,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             String platform = target.getPlatform() == null ? "" : target.getPlatform().getName();
             String title = reason + " · " + name;
             alertService().send(AlertLevel.INFO, AlertService.MONITOR_CATEGORY, code, title,
-                    buildMonitorStopMarkdown(target, platform, reason, code), null);
+                    buildMonitorStopMarkdown(target, platform, reason, code), null, alertScope(target));
         } catch (Exception e) {
             log.error("监听停止通知失败：{}", ThrowableUtil.getAllCauseMessage(e));
         }
@@ -1192,7 +1265,8 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             return;
         }
         try {
-            alertService().send(AlertLevel.INFO, AlertService.LIVE_CATEGORY, code, title, buildLivingMarkdown(target));
+            alertService().send(AlertLevel.INFO, AlertService.LIVE_CATEGORY, code, title,
+                    buildLivingMarkdown(target), null, alertScope(target));
         } catch (Exception e) {
             log.error("直播通知发送失败：{}", ThrowableUtil.getAllCauseMessage(e));
         }

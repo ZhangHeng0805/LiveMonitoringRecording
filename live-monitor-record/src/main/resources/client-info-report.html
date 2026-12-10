@@ -791,7 +791,8 @@
         }
     </style>
     <script src="js/mainURL.js"></script>
-    <script src="js/client-info.js"></script>
+    <script src="js/client-info.js?v=3.7.44"></script>
+<script src="js/auth.js?v=3.7.41"></script>
 </head>
 <body>
 <div class="page">
@@ -943,142 +944,16 @@
         return API_BASE + (API_BASE.indexOf('?') >= 0 ? '&' : '?') + 'maxLines=' + limit;
     }
 
-    /* ===== 私密接口鉴权：秘钥令牌 =====
+    /* ===== 私密接口鉴权：令牌存取/换取统一走 js/auth.js =====
      * client-info/log 属私密接口，必须带秘钥令牌（普通令牌/Cookie 都不够）。
-     * 存储键与首页保持一致，首页换到的秘钥令牌可直接复用，不用重复验证。 */
-    const TOKEN_STORE = {
-        token: 'lmr.api.secretToken',
-        exp: 'lmr.api.secretTokenExp',
-        legacyToken: 'lmr.api.token',
-        legacyExp: 'lmr.api.tokenExp',
-    };
-    const TOKEN_MIN_LEFT = 5 * 60 * 1000;
+     * 存储键与首页一致，首页换到的秘钥令牌可直接复用，不用重复验证。 */
+    const readSecretToken = () => LmrAuth.readToken('secret');
+    const hasSecretToken = () => LmrAuth.isTokenValid('secret');
 
-    function readSecretToken() {
-        try {
-            let token = window.localStorage.getItem(TOKEN_STORE.token);
-            let exp = Number(window.localStorage.getItem(TOKEN_STORE.exp) || 0);
-            if (!token) {
-                token = window.localStorage.getItem(TOKEN_STORE.legacyToken);
-                exp = Number(window.localStorage.getItem(TOKEN_STORE.legacyExp) || 0);
-            }
-            return {token: token, exp: exp};
-        } catch (e) {
-            return {token: null, exp: 0};
-        }
+    // interactive=false 时后台自动刷新不弹窗，返回 null 由调用方按未鉴权处理
+    function requestSecretToken(interactive, message) {
+        return LmrAuth.acquireSecretToken({interactive: interactive !== false, message: message});
     }
-
-    function saveSecretToken(token, expireSec) {
-        try {
-            window.localStorage.setItem(TOKEN_STORE.token, token);
-            window.localStorage.setItem(TOKEN_STORE.exp, String(Date.now() + expireSec * 1000));
-        } catch (e) {
-            // 隐私模式不落盘，本次会话内仍可用
-        }
-    }
-
-    function hasSecretToken() {
-        const t = readSecretToken();
-        return !!t.token && t.exp - Date.now() > TOKEN_MIN_LEFT;
-    }
-
-    /**
-     * 操作验证弹窗：返回输入的秘钥，取消返回 null
-     * @param {string} [message] 顶部错误提示（如秘钥错误）
-     */
-    function askActionKey(message) {
-        return new Promise(function (resolve) {
-            const mask = $('#authMask');
-            const input = $('#authKey');
-            const tip = $('#authTip');
-            const okBtn = $('#authOk');
-            const cancelBtn = $('#authCancel');
-            tip.textContent = message || '';
-            tip.hidden = !message;
-            // 有记住的秘钥就回填，只让用户确认/微调，不要求重新输入
-            try {
-                input.value = (window.localStorage && window.localStorage.getItem('actionKey')) || '';
-            } catch (e) {
-                input.value = '';
-            }
-            mask.hidden = false;
-            setTimeout(function () { input.focus(); }, 30);
-
-            function close(value) {
-                mask.hidden = true;
-                okBtn.onclick = cancelBtn.onclick = input.onkeydown = mask.onclick = null;
-                resolve(value);
-            }
-
-            okBtn.onclick = function () {
-                const key = input.value.trim();
-                if (!key) {
-                    tip.textContent = '请输入操作秘钥（设备标识 ID）';
-                    tip.hidden = false;
-                    input.focus();
-                    return;
-                }
-                // 只把输入结果交回去，校验成功后再写 localStorage，避免错误秘钥覆盖已记住的
-                close({key: key, remember: $('#authRemember').checked});
-            };
-            cancelBtn.onclick = function () { close(null); };
-            mask.onclick = function (e) { if (e.target === mask) close(null); };
-            input.onkeydown = function (e) {
-                if (e.key === 'Enter') { e.preventDefault(); okBtn.click(); }
-                if (e.key === 'Escape') close(null);
-            };
-        });
-    }
-
-    /**
-     * 换取秘钥令牌：优先用已记住的秘钥静默换，被拒或没有秘钥时才弹窗
-     * @param {boolean} interactive 是否允许弹窗（后台自动刷新传 false，避免打扰）
-     * @param {string} [message] 弹窗内的错误提示
-     * @returns {Promise<string|null>}
-     */
-    async function requestSecretToken(interactive, message) {
-        if (!interactive) return null;
-        let key = null;
-        let remember = true;
-        let asked = false;
-        try {
-            key = window.localStorage.getItem('actionKey');
-        } catch (e) {
-        }
-        let needAsk = !key;
-        while (true) {
-            if (needAsk) {
-                const answer = await askActionKey(message);
-                if (!answer) return null;
-                key = answer.key;
-                remember = answer.remember;
-                asked = true;
-            }
-            try {
-                const res = await fetch(new URL('action/auth?actionKey=' + encodeURIComponent(key), getMainUrl()).toString(),
-                    {cache: 'no-store', credentials: 'omit'});
-                const msg = await res.json();
-                if (msg && msg.code === 0 && msg.data && msg.data.token) {
-                    saveSecretToken(msg.data.token, msg.data.expireSec || 7200);
-                    if (asked) {
-                        try {
-                            if (remember) window.localStorage.setItem('actionKey', key);
-                            else window.localStorage.removeItem('actionKey');
-                        } catch (e) {
-                        }
-                    }
-                    return msg.data.token;
-                }
-                message = (msg && msg.message) || '操作秘钥错误';
-            } catch (e) {
-                message = '换取秘钥令牌失败：' + (e.message || e);
-            }
-            // 静默尝试失败（记住的秘钥已改）→ 弹窗重输
-            needAsk = true;
-            key = null;
-        }
-    }
-
     function fetchLog(token) {
         const headers = token ? {Authorization: 'Bearer ' + token} : {};
         return fetch(apiUrl(), {cache: 'no-store', credentials: 'include', headers: headers});

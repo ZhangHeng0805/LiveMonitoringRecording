@@ -1,15 +1,14 @@
 package cn.zhangheng.lmr.http_server.handler;
 
-import cn.hutool.core.map.MapUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.record.bean.Setting;
-import cn.zhangheng.record.httpServer.router.AnnotationHandler;
-import cn.zhangheng.record.httpServer.router.AuthPolicy;
-import cn.zhangheng.record.httpServer.router.Endpoint;
-import cn.zhangheng.record.httpServer.router.RequestContext;
-import cn.zhangheng.record.httpServer.util.JWTUtil;
+import cn.zhangheng.record.http_server.router.AnnotationHandler;
+import cn.zhangheng.record.http_server.router.AuthPolicy;
+import cn.zhangheng.record.http_server.router.Endpoint;
+import cn.zhangheng.record.http_server.router.RateLimit;
+import cn.zhangheng.record.http_server.router.RequestContext;
 import cn.zhangheng.lmr.http_server.util.AuthResolvers;
 import cn.zhangheng.lmr.util.AccessLogStore;
 import com.zhangheng.util.TimeUtil;
@@ -23,13 +22,15 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 
-import static cn.zhangheng.record.httpServer.util.HandlerUtils.*;
+import static cn.zhangheng.record.http_server.util.HandlerUtils.*;
 
 /**
- * 客户端信息采集 + 会话 Cookie 刷新。
+ * 客户端信息采集。
  * <p>
- * 会话刷新与埋点上报是公开接口（不涉及业务数据，只写日志/下发会话 Cookie）；
- * 埋点日志原文是私密接口，需要秘钥令牌。
+ * 埋点上报是公开接口（只写日志）；埋点日志原文是私密接口，需要秘钥令牌。
+ * 早期还有 `/index` 下发 `_sid/_cid/_token` Cookie 会话，现已停用：
+ * 鉴权统一走 Bearer 令牌与 `?token=`，那份 Cookie 令牌没有消费者，
+ * 每次下发还会往令牌注册表里塞一条 typ 为空的记录。端点保留，仅为兼容旧缓存页面（直接回 200）。
  *
  * @author: ZhangHeng
  * @email: zhangheng_0805@163.com
@@ -40,6 +41,21 @@ public class ClientHandler extends AnnotationHandler {
     private static final Logger log = LoggerFactory.getLogger(ClientHandler.class);
     /** 日志接口默认只返回末尾这么多行，避免日志持续增长后一次拉全量 */
     private static final int DEFAULT_LOG_TAIL_LINES = 1000;
+
+    /*
+     * 埋点字段长度上限：字段值全部来自请求方，不设上限时一条记录可以写成几十 KB，
+     * 既能灌爆日志，也会把报表里的单元格撑坏。截断保留可读前缀足够分析。
+     */
+    /** cid 正常是 10 位数字，留些余量 */
+    private static final int MAX_CID_LEN = 64;
+    /** 页面标题 */
+    private static final int MAX_TITLE_LEN = 200;
+    /** 页面地址 / 来源地址，URL 可能带长参数 */
+    private static final int MAX_URL_LEN = 512;
+    /** 搜索词、归属地、ISP 等中等长度文本 */
+    private static final int MAX_TEXT_LEN = 200;
+    /** 系统、浏览器、语言、分辨率、设备等短字段 */
+    private static final int MAX_TINY_LEN = 64;
     /** 活动日志在新目录；旧版本写的 logs/client-info.log 启动时一次性补进归档 */
     private final AccessLogStore store = new AccessLogStore(
             Paths.get("logs/access_log/client-info.log"),
@@ -47,29 +63,6 @@ public class ClientHandler extends AnnotationHandler {
 
     public ClientHandler(String prefix) {
         super(prefix, AuthResolvers.defaults());
-    }
-
-    /**
-     * 刷新会话：下发 _sid/_cid/_token Cookie
-     */
-    @Endpoint(value = "/index", auth = AuthPolicy.PUBLIC)
-    public void index(RequestContext ctx) throws IOException {
-        Map<String, String> query = ctx.query();
-        String clientIP = getClientIP(ctx.exchange());
-        String cid = query.getOrDefault("cid", "cid");
-        String sid = getRequestCookie(ctx.exchange(), "_sid", null);
-        Setting setting = ConfigKit.get(Setting.class);
-        if (sid == null) {
-            sid = getSessionID();
-            setResponseCookie(ctx.exchange(), "_sid", sid, setting.getApiExpireSec());
-        }
-        setResponseCookie(ctx.exchange(), "_cid", cid, setting.getApiExpireSec());
-        String token = JWTUtil.generateToken(MapUtil.of(cid, sid), setting.getApiExpireSec());
-        setResponseCookie(ctx.exchange(), "_token", token, setting.getApiExpireSec());
-        log.info("client刷新Token: {} - {}，mainURL: {}，Origin: {}",
-                clientIP, cid, query.get("mainUrl"), ctx.exchange().getRequestHeaders().getFirst("Origin"));
-        // 无响应体：直接回 200，避免框架再写 JSON
-        ctx.exchange().sendResponseHeaders(200, -1);
     }
 
     /**
@@ -142,13 +135,33 @@ public class ClientHandler extends AnnotationHandler {
      *     <li>丢掉 sid、t（加密串）等无用字段，只留可分析的维度；</li>
      *     <li>埋点请求体异常（空 / 非 JSON）时不再整条丢日志，原文落在 raw 里。</li>
      * </ul>
+     * <p>
+     * 这是公开接口，写入端有三条硬约束，避免被当成免费的日志写入器：
+     * <ul>
+     *     <li>路径精确匹配 {@code /client-info}：不再用前缀兜底，{@code /client-info/任意路径} 会落到
+     *         「接口路径不存在」，不会被吞成一条记录；</li>
+     *     <li>只接受 POST：浏览器 sendBeacon / fetch 都是 POST，GET 一律 405，
+     *         避免被 img、link 之类的标签跨站触发写入；</li>
+     *     <li>请求体超过 {@code server.api.clientInfoMaxBytes} 直接丢弃，并按来源 IP 限流
+     *         （{@code server.api.clientInfoPerMinute}）。</li>
+     * </ul>
      */
-    @Endpoint(value = "/", auth = AuthPolicy.PUBLIC)
+    @Endpoint(value = "/", auth = AuthPolicy.PUBLIC, match = Endpoint.Match.EXACT,
+            methods = {"POST"},
+            rate = @RateLimit(configKey = "server.api.clientInfoPerMinute", limit = 60))
     public void logRequest(RequestContext ctx) throws IOException {
         String clientIP = getClientIP(ctx.exchange());
         String userAgent = ctx.exchange().getRequestHeaders().getFirst("User-Agent");
+        int maxBytes = ConfigKit.get(Setting.class).getClientInfoMaxBytes();
+        // 边读边计数：超限立刻停止读取，不解析也不落日志，内存占用被压在这个上限之内
+        String body = readBodyLimited(ctx.exchange(), StandardCharsets.UTF_8, maxBytes);
+        if (body == null) {
+            log.warn("client-info 请求体超过 {} 字节，已丢弃：{}", maxBytes, clientIP);
+            ctx.exchange().sendResponseHeaders(413, -1);
+            return;
+        }
         // 每条记录独立成行，方便直接 grep / 逐行 JSON 解析
-        store.append(toJsonLine(clientIP, userAgent, ctx.body()));
+        store.append(toJsonLine(clientIP, userAgent, body));
         log.info("client-info: {} - {}", clientIP, userAgent);
         ctx.exchange().sendResponseHeaders(200, -1);
     }
@@ -187,31 +200,32 @@ public class ClientHandler extends AnnotationHandler {
         }
 
         if (ipInfo != null) {
-            out.set("geo", joinNonBlank(ipInfo.getStr("country"), ipInfo.getStr("province"),
-                    ipInfo.getStr("city"), ipInfo.getStr("district")));
-            out.set("isp", ipInfo.getStr("isp"));
+            out.set("geo", truncate(joinNonBlank(ipInfo.getStr("country"), ipInfo.getStr("province"),
+                    ipInfo.getStr("city"), ipInfo.getStr("district")), MAX_TEXT_LEN));
+            out.set("isp", truncate(ipInfo.getStr("isp"), MAX_TEXT_LEN));
         }
 
         if (client != null) {
-            out.set("cid", client.getStr("cid"));
-            out.set("title", client.getStr("dt"));
-            out.set("url", client.getStr("dl"));
-            out.set("ref", blankToNull(client.getStr("dr")));
-            out.set("search", blankToNull(client.getStr("df")));
-            out.set("kw", blankToNull(client.getStr("dw")));
-            out.set("os", joinNonBlank(client.getStr("os"), client.getStr("osv")));
+            // 全部按上限截断：字段值由请求方提供，不截断就能写进任意长的内容
+            out.set("cid", truncate(client.getStr("cid"), MAX_CID_LEN));
+            out.set("title", truncate(client.getStr("dt"), MAX_TITLE_LEN));
+            out.set("url", truncate(client.getStr("dl"), MAX_URL_LEN));
+            out.set("ref", truncate(blankToNull(client.getStr("dr")), MAX_URL_LEN));
+            out.set("search", truncate(blankToNull(client.getStr("df")), MAX_TEXT_LEN));
+            out.set("kw", truncate(blankToNull(client.getStr("dw")), MAX_TEXT_LEN));
+            out.set("os", truncate(joinNonBlank(client.getStr("os"), client.getStr("osv")), MAX_TINY_LEN));
             String bs = client.getStr("bs");
             if ("Edg".equalsIgnoreCase(bs)) {
                 bs = "Edge";
             }
-            out.set("browser", joinNonBlank(bs, client.getStr("bsv")));
-            out.set("lang", client.getStr("ul"));
-            out.set("screen", client.getStr("sr"));
-            out.set("viewport", client.getStr("vp"));
-            out.set("depth", client.getStr("sd"));
+            out.set("browser", truncate(joinNonBlank(bs, client.getStr("bsv")), MAX_TINY_LEN));
+            out.set("lang", truncate(client.getStr("ul"), MAX_TINY_LEN));
+            out.set("screen", truncate(client.getStr("sr"), MAX_TINY_LEN));
+            out.set("viewport", truncate(client.getStr("vp"), MAX_TINY_LEN));
+            out.set("depth", truncate(client.getStr("sd"), MAX_TINY_LEN));
             out.set("java", client.getInt("je"));
-            out.set("app", blankToNull(client.getStr("app")));
-            out.set("device", client.getStr("br"));
+            out.set("app", truncate(blankToNull(client.getStr("app")), MAX_TEXT_LEN));
+            out.set("device", truncate(client.getStr("br"), MAX_TINY_LEN));
             out.set("ts", client.getLong("r"));
         }
 

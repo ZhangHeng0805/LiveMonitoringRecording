@@ -16,7 +16,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * @author: ZhangHeng
@@ -58,8 +60,18 @@ public class AlertService {
     private static final AtomicInteger DAILY_COUNT = new AtomicInteger();
     private static volatile String DAILY_KEY = "";
 
+    /**
+     * 进程级冷却表：所有房间、所有 AlertService 实例共用。
+     * 循环模式下每场监听都会新建 MonitorMain/AlertService，实例级冷却表会被重置，
+     * 反复告警的抑制实际不生效，因此必须放到进程级。
+     */
+    private static final Map<String, Long> LAST_SENT_MS = new ConcurrentHashMap<>();
+    /** 冷却表清理节流：长期运行时不清理会随房间/告警码无限增长 */
+    private static final long PRUNE_INTERVAL_MS = TimeUnit.MINUTES.toMillis(10);
+    private static final long MIN_RETAIN_MS = TimeUnit.HOURS.toMillis(1);
+    private static final AtomicLong LAST_PRUNE_MS = new AtomicLong();
+
     private final Setting setting;
-    private final Map<String, Long> lastSentMs = new ConcurrentHashMap<>();
 
     public AlertService(Setting setting) {
         this.setting = setting;
@@ -88,6 +100,18 @@ public class AlertService {
      * @return 是否真的进入了推送流程（被开关/级别/冷却/上限拦住返回 false）
      */
     public boolean send(AlertLevel level, String category, String code, String title, String content, String source) {
+        return send(level, category, code, title, content, source, source);
+    }
+
+    /**
+     * 发送一条告警（来源与冷却作用域分离）
+     *
+     * @param dedupSource 冷却去重作用域：同一个「分类+code+作用域」在冷却期内只推一次。
+     *                    来源留空但需要按房间区分冷却时（如直播通知、监听停止）传入房间标识，
+     *                    避免静态冷却表被所有房间互相压制；传 null 时退回 source。
+     */
+    public boolean send(AlertLevel level, String category, String code, String title, String content,
+                        String source, String dedupSource) {
         if (setting == null) {
             return false;
         }
@@ -103,10 +127,12 @@ public class AlertService {
             return false;
         }
         long now = System.currentTimeMillis();
+        String scope = dedupSource == null ? source : dedupSource;
         String dedupKey = normalizedCategory + "|" + (code == null ? "" : code) + "|"
-                + (source == null ? "" : source);
+                + (scope == null ? "" : scope);
         long cooldownMs = Math.max(0, setting.getNoticeCooldownSec()) * 1000L;
-        Long last = lastSentMs.get(dedupKey);
+        pruneCooldownTable(now, cooldownMs);
+        Long last = LAST_SENT_MS.get(dedupKey);
         if (cooldownMs > 0 && last != null && now - last < cooldownMs) {
             log.debug("告警冷却中（剩余 {}s）：{}", (cooldownMs - (now - last)) / 1000, title);
             return false;
@@ -122,7 +148,7 @@ public class AlertService {
 
         if (channels.isEmpty()) {
             // 没有配置渠道时不占用每日推送配额，只做本地记录
-            lastSentMs.put(dedupKey, now);
+            LAST_SENT_MS.put(dedupKey, now);
             log.info("告警（未配置推送渠道，仅本地记录）：{}\n{}", fTitle, body);
             persist(level, fCategory, fCode, fTitle, body, fSource, "本地日志");
             return false;
@@ -131,7 +157,7 @@ public class AlertService {
             log.warn("告警每日上限 {} 条已用完，本条只记录不推送：{}", setting.getNoticeDailyLimit(), title);
             return false;
         }
-        lastSentMs.put(dedupKey, now);
+        LAST_SENT_MS.put(dedupKey, now);
         SENDER.submit(() -> {
             List<String> results = AlertChannels.sendAll(setting, level, fTitle, body, channels);
             boolean ok = false;
@@ -192,7 +218,7 @@ public class AlertService {
         }
         map.put("activeChannels", active);
         List<Map<String, Object>> recent = new ArrayList<>();
-        lastSentMs.entrySet().stream()
+        LAST_SENT_MS.entrySet().stream()
                 .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
                 .limit(10)
                 .forEach(e -> {
@@ -237,6 +263,22 @@ public class AlertService {
         } catch (Exception e) {
             log.debug("告警落库失败：{}", e.getMessage());
         }
+    }
+
+    /**
+     * 清理进程级冷却表：每 10 分钟最多一次，保留 max(冷却时长, 1 小时) 内的记录。
+     * 表跨房间共用，不清理会随「房间数 × 告警码」无限增长。
+     */
+    private static void pruneCooldownTable(long now, long cooldownMs) {
+        long lastPrune = LAST_PRUNE_MS.get();
+        if (lastPrune != 0L && now - lastPrune < PRUNE_INTERVAL_MS) {
+            return;
+        }
+        if (!LAST_PRUNE_MS.compareAndSet(lastPrune, now)) {
+            return;
+        }
+        long retainMs = Math.max(cooldownMs, MIN_RETAIN_MS);
+        LAST_SENT_MS.entrySet().removeIf(e -> now - e.getValue() > retainMs);
     }
 
     /**

@@ -49,6 +49,33 @@ public abstract class Recorder extends Task {
 
     public abstract void download() throws Exception;
 
+    /**
+     * 当前正在写入的文件：普通录制等于 saveFilePath；按大小分段的录制会随分段变化。
+     * onComplete/onError 必须用它，否则停止时会把第一段重复登记一次。
+     */
+    public String getCurrentFilePath() {
+        return saveFilePath;
+    }
+
+    /** 当前分段已写入的字节数，默认等于总下载量 */
+    public long getCurrentSegmentBytes() {
+        return getDownloadSize();
+    }
+
+    /** 当前分段已录制的时长，默认等于总时长 */
+    public long getCurrentSegmentDurationMs() {
+        return getTimeMs();
+    }
+
+    /**
+     * 本录制器自己按文件大小切分的阈值（字节）。返回 0 表示不支持分段，
+     * 需要上层在单个文件过大时停掉重开。上层不要再用固定常量判断，
+     * 否则会把自己会分段的录制器在第一段切完时误停。
+     */
+    public long getSegmentLimitBytes() {
+        return 0L;
+    }
+
     protected void initRunnable() {
         this.runnable = () -> {
             ScheduledExecutorService executor = null;
@@ -70,10 +97,10 @@ public abstract class Recorder extends Task {
                 download();
                 endTime = System.currentTimeMillis();
                 if (progressCallback != null)
-                    progressCallback.onComplete(getSaveFilePath(), getDownloadSize(), getTimeMs());
+                    progressCallback.onComplete(getCurrentFilePath(), getCurrentSegmentBytes(), getCurrentSegmentDurationMs());
             } catch (Exception e) {
                 if (progressCallback != null) {
-                    progressCallback.onError(e, getSaveFilePath());
+                    progressCallback.onError(e, getCurrentFilePath());
                 } else {
                     throw new RuntimeException(e);
                 }
@@ -104,7 +131,15 @@ public abstract class Recorder extends Task {
         if (isExecutorShutdown())
             throw new RuntimeException("线程任务已关闭，不能重复运行！");
         initRunnable();
-        Future<?> future = submit(runnable);
+        // 先置运行标记再提交：工作线程可能还没被调度，下面的轮询若读到 false 会直接退出并把线程池 shutdown
+        isRunning.set(true);
+        Future<?> future;
+        try {
+            future = submit(runnable);
+        } catch (RuntimeException e) {
+            isRunning.set(false);
+            throw e;
+        }
         if (!isAsync) {
             // 带超时轮询：stop() 只做优雅关闭（不中断线程），worker 若卡在流读取，这里每秒醒来一次即可退出，
             // 不会让停止录制无限挂起
@@ -144,6 +179,13 @@ public abstract class Recorder extends Task {
 
         default void onComplete(String saveFilePath, long totalBytes, long totalDurationMS) {
             log.info("下载录制已结束! 用时:{},大小:{},位置:{}", TimeUtil.formatMSToCn((int) totalDurationMS), FileUtil.fileSizeStr(totalBytes), saveFilePath);
+        }
+
+        /**
+         * 分段录制中，一个非末尾分段写完并关闭时回调（最后一段仍走 onComplete）
+         */
+        default void onSegment(String saveFilePath, long totalBytes, long totalDurationMS) {
+            log.info("录制分段完成! 用时:{},大小:{},位置:{}", TimeUtil.formatMSToCn((int) totalDurationMS), FileUtil.fileSizeStr(totalBytes), saveFilePath);
         }
 
         default void onError(Throwable throwable, String saveFilePath) {

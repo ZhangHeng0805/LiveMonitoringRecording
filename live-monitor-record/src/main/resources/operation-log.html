@@ -214,7 +214,8 @@
         }
     </style>
     <script src="js/mainURL.js"></script>
-    <script src="js/client-info.js"></script>
+    <script src="js/client-info.js?v=3.7.44"></script>
+<script src="js/auth.js?v=3.7.41"></script>
 </head>
 <body>
 <div class="page">
@@ -337,137 +338,15 @@
         }[m]));
         const fmt = n => Number(n || 0).toLocaleString('zh-CN');
 
-        /* ===== 私密接口鉴权：与访问日志页共用同一套秘钥令牌 ===== */
-        const TOKEN_STORE = {
-            token: 'lmr.api.secretToken',
-            exp: 'lmr.api.secretTokenExp',
-            legacyToken: 'lmr.api.token',
-            legacyExp: 'lmr.api.tokenExp'
-        };
-        const TOKEN_MIN_LEFT = 5 * 60 * 1000;
+        /* ===== 私密接口鉴权：令牌存取/换取统一走 js/auth.js ===== */
+        const readSecretToken = () => LmrAuth.readToken('secret');
+        const hasSecretToken = () => LmrAuth.isTokenValid('secret');
+        const clearSecretToken = () => LmrAuth.clearToken('secret');
 
-        function readSecretToken() {
-            try {
-                let token = window.localStorage.getItem(TOKEN_STORE.token);
-                let exp = Number(window.localStorage.getItem(TOKEN_STORE.exp) || 0);
-                if (!token) {
-                    token = window.localStorage.getItem(TOKEN_STORE.legacyToken);
-                    exp = Number(window.localStorage.getItem(TOKEN_STORE.legacyExp) || 0);
-                }
-                return {token: token, exp: exp};
-            } catch (e) {
-                return {token: null, exp: 0};
-            }
+        // 兼容原调用签名：未传 interactive 视为需要交互（手动刷新时要能弹秘钥框）
+        function requestSecretToken(message) {
+            return LmrAuth.acquireSecretToken({interactive: true, message: message});
         }
-
-        function hasSecretToken() {
-            const t = readSecretToken();
-            return !!t.token && t.exp - Date.now() > TOKEN_MIN_LEFT;
-        }
-
-        function clearSecretToken() {
-            try {
-                window.localStorage.removeItem(TOKEN_STORE.token);
-                window.localStorage.removeItem(TOKEN_STORE.exp);
-                window.localStorage.removeItem(TOKEN_STORE.legacyToken);
-                window.localStorage.removeItem(TOKEN_STORE.legacyExp);
-            } catch (e) {
-            }
-        }
-
-        function saveSecretToken(token, expireSec) {
-            try {
-                window.localStorage.setItem(TOKEN_STORE.token, token);
-                window.localStorage.setItem(TOKEN_STORE.exp, String(Date.now() + expireSec * 1000));
-            } catch (e) {
-            }
-        }
-
-        function askActionKey(message) {
-            return new Promise(function (resolve) {
-                const mask = $('#authMask');
-                const input = $('#authKey');
-                const tip = $('#authTip');
-                const okBtn = $('#authOk');
-                const cancelBtn = $('#authCancel');
-                tip.textContent = message || '';
-                tip.hidden = !message;
-                // 有记住的秘钥就回填，只让用户确认/微调，不要求重新输入
-                try {
-                    input.value = (window.localStorage && window.localStorage.getItem('actionKey')) || '';
-                } catch (e) {
-                    input.value = '';
-                }
-                mask.hidden = false;
-                setTimeout(function () { input.focus(); }, 30);
-
-                function close(value) {
-                    mask.hidden = true;
-                    okBtn.onclick = cancelBtn.onclick = input.onkeydown = mask.onclick = null;
-                    resolve(value);
-                }
-
-                okBtn.onclick = function () {
-                    const key = input.value.trim();
-                    if (!key) {
-                        tip.textContent = '请输入操作秘钥（设备标识 ID）';
-                        tip.hidden = false;
-                        input.focus();
-                        return;
-                    }
-                    // 只把输入结果交回去，校验成功后再写 localStorage，避免错误秘钥覆盖已记住的
-                    close({key: key, remember: $('#authRemember').checked});
-                };
-                cancelBtn.onclick = function () { close(null); };
-                mask.onclick = function (e) { if (e.target === mask) close(null); };
-                input.onkeydown = function (e) {
-                    if (e.key === 'Enter') { e.preventDefault(); okBtn.click(); }
-                    if (e.key === 'Escape') close(null);
-                };
-            });
-        }
-
-        async function requestSecretToken(message) {
-            let key = null;
-            let remember = true;
-            let asked = false;
-            try {
-                key = window.localStorage.getItem('actionKey');
-            } catch (e) {
-            }
-            let needAsk = !key;
-            while (true) {
-                if (needAsk) {
-                    const answer = await askActionKey(message);
-                    if (!answer) return null;
-                    key = answer.key;
-                    remember = answer.remember;
-                    asked = true;
-                }
-                try {
-                    const res = await fetch(new URL('action/auth?actionKey=' + encodeURIComponent(key), PAGE_ROOT).toString(),
-                        {cache: 'no-store', credentials: 'omit'});
-                    const msg = await res.json();
-                    if (msg && msg.code === 0 && msg.data && msg.data.token) {
-                        saveSecretToken(msg.data.token, msg.data.expireSec || 7200);
-                        if (asked) {
-                            try {
-                                if (remember) window.localStorage.setItem('actionKey', key);
-                                else window.localStorage.removeItem('actionKey');
-                            } catch (e) {
-                            }
-                        }
-                        return msg.data.token;
-                    }
-                    message = (msg && msg.message) || '操作秘钥错误';
-                } catch (e) {
-                    message = '换取秘钥令牌失败：' + (e.message || e);
-                }
-                needAsk = true;
-                key = null;
-            }
-        }
-
         function apiUrl() {
             return API_BASE + (API_BASE.indexOf('?') >= 0 ? '&' : '?') + 'maxLines=' + limit;
         }

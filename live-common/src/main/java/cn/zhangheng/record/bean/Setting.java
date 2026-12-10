@@ -77,6 +77,15 @@ public class Setting {
     private int publicTokenPerMinute = 30;
 
     /**
+     * 秘钥令牌签发接口的限流阈值（每个来源 IP 每分钟允许次数，0 表示不限制）
+     * 虽然拿令牌要先过操作秘钥，但签发会往令牌注册表里写记录，
+     * 定期签发一下就够用，没必要无限刷
+     */
+    @JmxAttribute(desc = "秘钥令牌签发每IP每分钟次数（0为不限）")
+    @PropertyValue("server.api.secretTokenPerMinute")
+    private int secretTokenPerMinute = 10;
+
+    /**
      * 抖音作品解析接口的限流阈值（每个来源 IP 每分钟允许的调用次数）
      * 该接口对外公开且会占用本机浏览器解析资源，0 表示不限制
      */
@@ -596,5 +605,77 @@ public class Setting {
     @JmxAttribute(desc = "监听刷新超时（秒）")
     @PropertyValue(value = "refresh.health.stallTimeoutSec",allowEmpty = false)
     private int refreshHealthStallTimeoutSec = 180;
+
+    // ---------------------------------------------------------------- 带宽测速 / 画质推荐
+
+    /**
+     * 带宽测速源：逗号（或换行）分隔的静态大文件地址，留空使用内置镜像。
+     * 必须是能直接下载的 http(s) 文件（支持 Range 更好），不能填直播流地址——
+     * 直播流按码率匀速输出，测出来的只是直播码率，不是带宽上限。
+     */
+    @PropertyValue("server.speedTest.urls")
+    private String speedTestUrls;
+
+    /**
+     * 测速并发连接数：单条连接受 TCP 窗口与单机限速影响，多连接汇总才接近真实下行上限，1-8
+     */
+    @JmxAttribute(desc = "带宽测速并发连接数")
+    @PropertyValue(value = "server.speedTest.threads", regex = "^[1-8]$", regexMessage = "只能是 1-8 的整数")
+    private int speedTestThreads = 4;
+
+    /**
+     * 单条连接最多下载的数据量（字节），默认 10MB。
+     * 总流量约等于「连接数 × 该值」，数值越大越准，但也越耗时、越占带宽。
+     */
+    @JmxAttribute(desc = "带宽测速单连接下载量（字节）")
+    @PropertyValue(value = "server.speedTest.bytes", regex = "^\\d+$", regexMessage = "必须是不小于0的整数")
+    private long speedTestBytes = 10_000_000L;
+
+    /**
+     * 单次测速的总超时（秒），到点即用已下载的数据估算速度
+     */
+    @JmxAttribute(desc = "带宽测速超时（秒）")
+    @PropertyValue(value = "server.speedTest.timeoutSec", regex = "^([1-9][0-9]{0,2})$", regexMessage = "必须是 1-999 的整数")
+    private int speedTestTimeoutSec = 20;
+
+    /**
+     * 最高画质单路直播流需要的下行带宽（Mbps）：每路可用带宽达到它才推荐最高画质
+     */
+    @JmxAttribute(desc = "最高画质单路需要带宽（Mbps）")
+    @PropertyValue(value = "server.speedTest.highMbps", regex = "^\\d+$", regexMessage = "必须是不小于0的整数")
+    private int speedTestHighMbps = 8;
+
+    /**
+     * 中等画质单路直播流需要的下行带宽（Mbps）：低于它只能推荐最低画质
+     */
+    @JmxAttribute(desc = "中等画质单路需要带宽（Mbps）")
+    @PropertyValue(value = "server.speedTest.middleMbps", regex = "^\\d+$", regexMessage = "必须是不小于0的整数")
+    private int speedTestMiddleMbps = 4;
+
+    /**
+     * 测速接口每个来源 IP 每分钟允许次数，0 表示不限制
+     */
+    @JmxAttribute(desc = "带宽测速每IP每分钟次数（0为不限）")
+    @PropertyValue("server.api.speedTestPerMinute")
+    private int speedTestPerMinute = 6;
+
+    /**
+     * 埋点上报接口（公开、只写日志）每个来源 IP 每分钟允许次数，0 表示不限制。
+     * <p>
+     * 正常访客一次页面加载只上报一条，远低于该阈值；不限制则任意脚本都能无限灌注，
+     * 把真实的访问数据挤出日志（单文件 10MB 滚动），报表统计随之失真。
+     */
+    @JmxAttribute(desc = "埋点上报每IP每分钟次数（0为不限）")
+    @PropertyValue("server.api.clientInfoPerMinute")
+    private int clientInfoPerMinute = 60;
+
+    /**
+     * 单条埋点请求体允许的最大字节数，超过直接丢弃（不解析、不落日志）。
+     * <p>
+     * 正常埋点约 1-2KB，超限基本是恶意灌注；有了它，单个请求也不可能把内存吃掉。
+     */
+    @JmxAttribute(desc = "埋点请求体字节上限")
+    @PropertyValue(value = "server.api.clientInfoMaxBytes", regex = "^([1-9][0-9]{2,6})$", regexMessage = "必须是 100-9999999 的整数")
+    private int clientInfoMaxBytes = 16384;
 
 }

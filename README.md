@@ -212,7 +212,7 @@ java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.Main 622216334529 true D
 - **统计卡**：总监控房间数 / 正在直播房间数 / 正在录制房间数。
 - **工具条**：新增直播监听、监听回收站、房间搜索（昵称 / 房间 ID / 平台，模糊匹配）。
 - **分区**：「直播房间」带一个健康徽标，异常时徽标变色；「离线房间」放未开播或已停止的房间。
-- **底部**：组件栏（Playwright 浏览器、内网穿透），页脚是其它页面入口。
+- **底部**：组件栏（带宽测速、Playwright 浏览器、内网穿透），页脚是其它页面入口。
 
 数据默认每 30 秒自动刷新，也可以点刷新按钮立即拉取（会绕过服务端 10 秒缓存）。
 
@@ -246,6 +246,18 @@ java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.Main 622216334529 true D
 「更多 → 房间设置」可改监听频率、录制画质、四个行为开关、息知地址和 Cookie。勾选「永久保存」会把设置写回该房间的 `*.room.json`，重启后仍生效；不勾选则只在本次监听有效。
 
 ![房间设置](image/ui-room-setting.png)
+
+### 带宽测速与画质推荐
+
+底部组件栏点「带宽测速」，会在**运行录制程序的这台电脑**上，用多条并发连接从公网镜像下载静态大文件，用实测下行速度推荐录制画质。测速在服务端执行，不走浏览器的带宽——决定录制画质的是录制端的下行带宽。
+
+- **为什么不测直播间 CDN**：直播流是实时推流，CDN 只会按直播码率匀速吐数据，拉得再快也只有当前清晰度那一档码率。拿它测出来的是「这条流的实时码率」，不是带宽上限，会把千兆宽带误判成最低画质，所以测速只走静态文件（支持 Range 分段下载）。
+- **多连接汇总**：单条连接受 TCP 窗口和单机限速影响，默认开 4 条连接、尽量分散到不同镜像站（`server.speedTest.threads`，1-8），汇总后的速度才接近真实下行上限。单连接最多下 10MB，总流量约「连接数 × 10MB」。
+- **测速源**：`server.speedTest.urls` 留空时用内置镜像（腾讯云 → 华为云 → 南大 → 阿里云 → Cloudflare 兜底）；只接受 http(s) 静态文件地址，填直播流无效。
+- **按并发折算**：当前有 N 个房间在录制时，实测带宽要按 N 路均分，再留 20% 余量；每路可用带宽 ≥ `server.speedTest.highMbps`（默认 8 Mbps）推荐最高画质，≥ `server.speedTest.middleMbps`（默认 4 Mbps）推荐中等画质，否则推荐最低画质。
+- **一键采用**：房间「监听设置 → 录制画质」里点「测速推荐」，测完会自动选中推荐档位，点「保存设置」后生效（永久保存写回房间配置文件）。
+- **需要秘钥**：`info/speedTest` 是私密接口，第一次点开面板会弹「操作验证」要求输入操作秘钥（勾选「记住秘钥」后免输）。底部徽标只用已缓存的秘钥令牌查询，没有就显示「需秘钥」，不会反复弹框。
+- 组件徽标显示上次结果，如 `42.3M · 建议最高`；测速接口按 IP 限流，阈值 `server.api.speedTestPerMinute`（默认 6 次/分钟）。
 
 ### 健康总览
 
@@ -377,15 +389,21 @@ pause
 
 | 形态 | 前端位置 | 鉴权方式 |
 | --- | --- | --- |
-| 本地直连 | 后端自带页面 `http://127.0.0.1:8005/` | Cookie 会话（`_token`）或 Bearer 令牌，二者都认 |
+| 本地直连 | 后端自带页面 `http://127.0.0.1:8005/` | `Authorization: Bearer <令牌>`（页面自动换取） |
 | 跨站远程 | GitHub Pages / 任意静态托管 + cpolar 域名 | `Authorization: Bearer <令牌>`（浏览器会拦截第三方 Cookie，不能依赖 Cookie） |
+
+两种形态走的是同一套令牌，没有"同源靠 Cookie"的特殊路径：早期 `client-info/index` 会下发 `_sid/_cid/_token` 会话 Cookie 作为同源兜底，但那份额外令牌没有实际消费者，每次下发还会往令牌注册表塞一条 `typ` 为空的记录，现已整条下线（端点保留、直接回 `200`，仅为兼容浏览器缓存的旧脚本）。
+
+`js/client-info.js` 是**纯埋点脚本**：页面加载时采集一次访问者信息并上报，不对外暴露任何函数或命名空间，也不做会话续期、令牌签发之类的第二件事。
+
+埋点写入端只开一个口子：`POST client-info`（路径精确匹配，带不带结尾斜杠都行）。它按 IP 限流 `server.api.clientInfoPerMinute`（默认 60 次/分钟），请求体超过 `server.api.clientInfoMaxBytes`（默认 16384 字节）直接回 `413` 且不入日志；`GET client-info` 返回 `405`，`client-info/任意子路径` 走"接口路径不存在"，都不会写日志。各字段另有长度上限（`cid` 64、标题 200、URL 512、系统/浏览器等 64），避免一条记录写进几十 KB 撑坏日志与报表。
 
 **三级鉴权**
 
 | 级别 | 访问凭证 | 凭怎么拿 | 覆盖接口 |
 | --- | --- | --- | --- |
-| 公开 `PUBLIC` | 不需要令牌 | — | 页面/脚本/皮肤、`info/*`、`client-info/index`、`client-info/*` 埋点 |
-| 普通 `NORMAL` | 普通令牌 | `action/token` 公开签发，无需秘钥 | `api/rooms`（返回体自动脱敏）、`api/videoParsing`（抖音作品解析）、`action/refresh`、`action/parseDouYinLink` |
+| 公开 `PUBLIC` | 不需要令牌 | — | 页面/脚本/皮肤、`action/token`、`action/auth`、`client-info`（埋点，仅 `POST`） |
+| 普通 `NORMAL` | 普通令牌 | `action/token` 公开签发，无需秘钥 | `info/getThread`（线程池与监听上限）、`api/rooms`（返回体自动脱敏）、`api/videoParsing`（抖音作品解析）、`action/refresh`、`action/parseDouYinLink` |
 | 私密 `PRIVATE` | 秘钥令牌 | `action/auth?actionKey=<设备标识ID>` 用操作秘钥换取 | `action/*` 写操作（监听/录制/新增/删除/设置/浏览器/退出）、`fileRes/*`、`room-recycle/*`、`client-info/log`、`config/*` |
 
 秘钥令牌也能访问普通接口；普通令牌访问私密接口一律 403。页面本身可公开分享，陌生人拿到普通令牌即可看实时面板，但敏感字段已脱敏。
@@ -393,10 +411,34 @@ pause
 **令牌怎么来的**
 
 1. 普通令牌：`GET action/token` → `{token, type:"public", expireSec, expireAt}`，有效期 `server.auth.publicTokenExpireSec`（默认 1800 秒），按来源 IP 限流 `server.api.publicTokenPerMinute`（默认 30 次/分钟，`0` 为不限）；
-2. 秘钥令牌：`GET action/auth?actionKey=<设备标识ID>` → `{token, type:"api", expireSec, expireAt}`，有效期 `server.api.expireSec`（默认 7200 秒）；
-3. 两种令牌都由 `JWT` 签发，前端缓存在 `localStorage`，剩余不足 5 分钟自动续期；
-4. 普通接口用普通令牌访问，失败/被拒时自动升级秘钥令牌；私密接口弹「操作验证」输入框，用刚输入的秘钥换取秘钥令牌（同一把秘钥不会重复弹框）；
-5. `img` / `video` / `<a>` 这类无法带请求头的地址（如录制文件下载），用查询参数 `token=<令牌>` 携带，录制文件需要秘钥令牌。
+2. 秘钥令牌：`GET action/auth?actionKey=<设备标识ID>` → `{token, type:"api", expireSec, expireAt}`，有效期 `server.api.expireSec`（默认 7200 秒），按来源 IP 限流 `server.api.secretTokenPerMinute`（默认 10 次/分钟，`0` 为不限）；
+3. 两种令牌都由 `JWT` 签发，前端缓存在 `localStorage`（跨页面、跨标签页共享），接口调用剩不足 60 秒、文件 URL 剩不足 5 分钟才续期；
+4. 续期前先在 `localStorage` 抢一把软锁（`lmr.api.renewLock.<kind>`，TTL 15 秒），抢到才真的去签发，抢不到就最多等 4 秒读取别的标签页刚写进来的令牌，避免多开几个页面各自签一份、把签发限流和注册表挤爆；
+5. 普通接口用普通令牌访问，失败/被拒时自动升级秘钥令牌；私密接口弹「操作验证」输入框，用刚输入的秘钥换取秘钥令牌（同一把秘钥不会重复弹框）；
+6. `img` / `video` / `<a>` 这类无法带请求头的地址（如录制文件下载），用查询参数 `token=<令牌>` 携带，录制文件需要秘钥令牌。
+
+**令牌载荷与吊销**
+
+令牌是 HS256 签名的 JWT，签名密钥为设备唯一 ID，载荷只有：`typ`（`api` / `public`）、`jti`（令牌唯一标识）、`ver`（令牌版本）、`exp` / `iat` / `nbf`、`iss`。没有用户身份，权限级别完全由 `typ` 决定。
+
+- **吊销全部（踢所有设备下线）**：`POST action/revokeAllTokens`，令牌版本 +1，此前签发的普通/秘钥令牌全部立即失效（包括发起请求的这台浏览器，需要重新输入操作秘钥）；`GET action/tokenStatus` 可看当前版本、有效令牌数、已吊销数。
+- **令牌列表（吊销前先看有哪些）**：`GET action/tokenList?limit=100`，返回 `{version, currentJti, list:[{jti, typ, ver, iat, exp, ip, ua, revoked, expired, staleVersion, leftSec}]}`，按「有效优先 + 新签发在前」排序，只给元信息、不返回令牌本体。签发记录最多保留 300 条（普通令牌签发频繁，超出按先过期先淘汰），过期后还多留 1 小时便于核对。
+- **单点失效**：`POST action/revokeToken`，参数 `jti`（可选）与 `exp`（可选，秒级时间戳，不填按 2 小时兜底），只让该令牌失效，其它设备不受影响；不传 `jti` 时吊销「本次请求携带的令牌」，可用来做「退出当前设备」。页面底部「令牌管理」会直接列出已签发令牌（类型/来源 IP/UA/剩余时间），点行内「吊销」即可，列表里没有的旧令牌可在「手动吊销」里粘贴 jti。列表上方有搜索框（按 jti / IP / UA / 类型过滤），并默认只显示还能用的令牌——已吊销、已过期、旧版本的记录要点「含已失效」才会列出来。
+- 状态存在程序目录的 `token-registry.json`（`{"version":N,"revoked":{"<jti>":<exp>},"issued":[...]}`），重启后依然生效；签发登记走 2 秒合并落盘，避免每个令牌都写一次文件；写盘失败时退化为内存态，接口不报错。
+- **自动清理（按需启停）**：`CronTask` 每 5 分钟跑一次（`0 0/5 * * * ?`），清掉已过期的 jti、过期超 1 小时的无用签发记录。任务不是常驻的：注册表里没有记录时根本不启动，第一次签发/吊销才懒加载；表被清空后任务自己 `stop()`，下次有令牌再拉起。清理只在真的移除记录时才写盘，没有变化就不产生 IO。令牌校验路径（`isRevoked`）只做一次 map 查询，不做清理、不碰 IO。
+- 升级前签发的旧令牌没有 `jti` / `ver` 字段，按 `ver=0`、不可单点吊销处理，仍然可用，直到第一次「吊销全部」。
+
+**IP 黑名单**
+
+被拉黑的来源无法获取令牌：`action/auth`（秘钥令牌）和 `action/token`（普通令牌）在签发前先查黑名单，命中直接返回 `code=1`，不会发出任何令牌。
+
+- `GET action/ipBlacklist` → `{selfIp, stats:{count,total,max,persisted,...}, list:[{rule, reason, createdAt, expireAt, addedBy, permanent, expired, leftSec}]}`，秘钥接口；
+- `POST action/addIpBlacklist`，参数 `ip`（必填）、`minutes`（可选，0 或空=永久）、`reason`（可选，备注），秘钥接口，记操作日志；
+- `POST action/removeIpBlacklist`，参数 `ip`，秘钥接口，记操作日志；
+- 规则支持精确 IP（`1.2.3.4`）、通配（`192.168.1.*`）、IPv4 网段（`10.0.0.0/8`）；IPv6 支持精确与通配，不做前缀计算。
+- 回环地址（`127.x`、`::1`）永远不会被拦截，防止在面板上把自己锁死；把当前 IP 拉黑时面板会额外确认并提示可能拿不到新令牌。
+- 最多 500 条规则，到点自动清理；状态落在程序目录的 `ip-blacklist.json`，重启后仍生效。清理同样由 `CronTask` 每 5 分钟跑一次（`0 0/5 * * * ?`），并且**按需启停**：黑名单为空时不启动，第一次拉黑才拉起，解到空（或到期清空）后任务自动 `stop()`；只有真的移除规则时才写盘。`isBlocked` 只做内存匹配，命中判断还会按 `expireAt` 跳过到期规则，即使清理还没跑也不会误伤。
+- 注意：黑名单只拦「发牌」这一步，**已经签发的令牌仍可用到自然过期**。要立刻踢干净，先拉黑再「吊销全部」。
 
 **本地存储键**
 
@@ -410,8 +452,10 @@ pause
 **接口侧规则**
 
 - 鉴权失败返回 `403` + JSON 提示（私密接口提示需要秘钥令牌，普通接口提示可调用 `action/token` 获取）；前端收到 403 会自动换令牌并重试一次，仍失败才提示；
-- 服务端按顺序尝试：`Authorization: Bearer` → `?token=` → `_token` Cookie，任一通过即放行；
-- `api/rooms` 匿名/普通令牌访问时自动脱敏（剔除录制路径、平台 Cookie、通知地址），只有秘钥令牌或同源会话返回全量；`api/videoParsing`（抖音作品解析）需要普通令牌，按来源 IP 限流（`server.api.parsePerMinute`，默认 3 次/分钟，超限返回 `429` + `Retry-After`）；
+- 签发接口被限流返回 `429` + `Retry-After`，前端直接给出「令牌签发过于频繁，请 N 秒后再试」，不会拿同一个秘钥反复重试（重试只会继续撞限流）；
+- 服务端按顺序尝试：`Authorization: Bearer` → `?token=`，任一通过即放行（`_token` Cookie 通道已下线）；
+- `api/rooms` 匿名/普通令牌访问时自动脱敏（剔除录制路径、平台 Cookie、通知地址），只有秘钥令牌返回全量；`api/videoParsing`（抖音作品解析）需要普通令牌，按来源 IP 限流（`server.api.parsePerMinute`，默认 3 次/分钟，超限返回 `429` + `Retry-After`）；
+- `info/speedTest` 是带宽测速，**私密接口**（只认秘钥令牌）：不带参数只回上次结果（组件徽标轮询用，不产生流量），`?run=true` 才在本机多连接下载公网静态文件并返回推荐画质；按来源 IP 限流 `server.api.speedTestPerMinute`（默认 6 次/分钟），同一时刻只允许一个测速在跑；
 - 跨域响应已放开 `Authorization`、`Range` 请求头与 `Content-Range`、`Content-Length` 等响应头，录制文件的分片下载/断点续传在跨站下同样可用；`OPTIONS` 预检直接返回 `204`；
 - 退出接口 `action/exit` 是私密接口，只认秘钥令牌，不再额外校验 `actionKey` 参数，避免令牌泄露后被人远程关停；
 - `action/parseDouYinLink?shareLink=` 会对解析结果做校验：入参是纯数字时直接原样返回并提示「已是直播间号」；启动无头浏览器跳转后，只有最终地址命中 `live.douyin.com/{数字}`（或本身是纯数字）才回填房间号，否则返回 `code=1` 并说明返回内容，不会把普通网页地址当房间号写入；
@@ -603,12 +647,22 @@ refresh.health.stallTimeoutSec=180
 | `refresh.health.stallTimeoutSec` | — | 180 | 超过该时长没有一次刷新成功即告警，最小 60 |
 | `Cookie.Bilibili` / `Cookie.DouYin` / `Cookie.KuaiShou` | — | 空 | 支持 `file:xxx.txt` 文件引用，按平台分别配置 |
 | `living.start.shortcut` / `living.end.shortcut` | — | 空 | 开播 / 下播触发的快捷键，小写、多个用逗号分隔（如 `alt+tab,ctrl+s`） |
-| `monitor.maxMonitorThreads` | — | 10 | 同时监听上限，1-100，模板未列出需手动添加 |
+| `monitor.maxMonitorThreads` | — | 10 | 同时在监听的路数上限，1-100，模板未列出需手动添加；新增、从回收站恢复、重新开启监听都会先校验，超限直接拒绝并提示当前占用 |
 | `server.api.expireSec` | — | 7200 | 秘钥令牌有效期（秒），模板未列出需手动添加 |
 | `server.auth.publicTokenEnabled` | — | true | 是否允许公开签发普通令牌；设 `false` 后普通接口也必须先换秘钥令牌 |
 | `server.auth.publicTokenExpireSec` | — | 1800 | 普通令牌有效期（秒），模板未列出需手动添加 |
 | `server.api.publicTokenPerMinute` | — | 30 | 普通令牌签发限流：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
+| `server.api.secretTokenPerMinute` | — | 10 | 秘钥令牌签发限流（`action/auth`）：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
 | `server.api.parsePerMinute` | — | 3 | 抖音作品解析限流：同一 IP 每分钟最多调用次数，`0` 为不限，模板未列出需手动添加 |
+| `server.api.speedTestPerMinute` | — | 6 | 带宽测速限流：同一 IP 每分钟最多测速次数，`0` 为不限 |
+| `server.api.clientInfoPerMinute` | — | 60 | 埋点上报限流（`client-info`）：同一 IP 每分钟最多次数，`0` 为不限 |
+| `server.api.clientInfoMaxBytes` | — | 16384 | 单条埋点请求体上限（字节），超限直接 `413` 且不落日志 |
+| `server.speedTest.urls` | — | 空 | 测速源（逗号分隔的静态大文件），留空用内置镜像：腾讯云 → 华为云 → 南大 → 阿里云 → Cloudflare；填直播流无效 |
+| `server.speedTest.threads` | — | 4 | 测速并发连接数，1-8；多连接汇总才接近真实下行上限 |
+| `server.speedTest.bytes` | — | 10000000 | 单连接最多下载的字节数，总流量约「连接数 × 该值」 |
+| `server.speedTest.timeoutSec` | — | 20 | 单次测速总超时（秒），到点按已下载数据估算 |
+| `server.speedTest.highMbps` | — | 8 | 推荐最高画质的阈值：每路可用带宽 ≥ 该值（Mbps） |
+| `server.speedTest.middleMbps` | — | 4 | 推荐中等画质的阈值：每路可用带宽 ≥ 该值（Mbps），再低按最低画质 |
 
 > 浏览器上下文清理策略已改为代码内置固定值（`isPageClear=false`、`updateContextCounts=50`），不再提供配置项。
 

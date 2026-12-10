@@ -3,7 +3,7 @@ package cn.zhangheng.lmr.http_server.util;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.common.setting.PropertyValue;
 import cn.zhangheng.record.bean.Setting;
-import cn.zhangheng.record.httpServer.router.RateLimitResolver;
+import cn.zhangheng.record.http_server.router.RateLimitResolver;
 import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.Field;

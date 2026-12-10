@@ -1,10 +1,8 @@
-const REDIRECT_CONFIG_URL =
-    "https://zhangheng0805.github.io/LiveMonitoringRecordingPage/redirect/json/config.json";
+const REDIRECT_CONFIG_URL = "https://zhangheng0805.github.io/LiveMonitoringRecordingPage/redirect/json/config.json";
 const REDIRECT_CACHE_KEY = "lmr.redirect.config";
 const REDIRECT_CACHE_TTL = 10 * 60 * 1000; // 10 分钟内复用缓存，避免每次打开页面都同步请求外网
 
 function getMainUrl(fullUrl=window.location.href,isDefault=true) {
-    // fullUrl = fullUrl || window.location.href;
     // 初始化默认基础URL
     let mainUrl = "http://localhost:8005/";
     // 处理当前页面URL（如果是http开头）
@@ -13,7 +11,7 @@ function getMainUrl(fullUrl=window.location.href,isDefault=true) {
     }
     // 处理URL参数中的url（优先级更高）
     const urlParams = new URLSearchParams(window.location.search);
-
+    
     const rootParam = urlParams.get("root");
     const redirectParam = urlParams.get("redirect");
 
@@ -50,6 +48,7 @@ function getMainUrl(fullUrl=window.location.href,isDefault=true) {
     window.MainUrl = rootURl;
     return rootURl;
 }
+
 
 function isLocalHostName() {
     const host = window.location.hostname;

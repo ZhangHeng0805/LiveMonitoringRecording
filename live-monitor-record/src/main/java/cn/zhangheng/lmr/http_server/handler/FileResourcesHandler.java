@@ -2,15 +2,16 @@ package cn.zhangheng.lmr.http_server.handler;
 
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.record.bean.Room;
-import cn.zhangheng.record.httpServer.annotation.OperationLog;
-import cn.zhangheng.record.httpServer.router.AnnotationHandler;
-import cn.zhangheng.record.httpServer.router.AuthPolicy;
-import cn.zhangheng.record.httpServer.router.Endpoint;
-import cn.zhangheng.record.httpServer.router.RequestContext;
+import cn.zhangheng.record.http_server.annotation.OperationLog;
+import cn.zhangheng.record.http_server.router.AnnotationHandler;
+import cn.zhangheng.record.http_server.router.AuthPolicy;
+import cn.zhangheng.record.http_server.router.Endpoint;
+import cn.zhangheng.record.http_server.router.RequestContext;
 import cn.zhangheng.record.util.RoomUtils;
 import cn.zhangheng.lmr.FileModeMain;
 import cn.zhangheng.lmr.bean.RoomFileModel;
 import cn.zhangheng.lmr.http_server.util.AuthResolvers;
+import cn.zhangheng.lmr.http_server.util.CheckUtils;
 import cn.zhangheng.lmr.util.FilePageUtils;
 import cn.zhangheng.lmr.util.MonitorLogParser;
 import com.sun.net.httpserver.Headers;
@@ -34,8 +35,8 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
-import static cn.zhangheng.record.httpServer.util.HandlerUtils.getClientIP;
-import static cn.zhangheng.record.httpServer.util.HandlerUtils.parseQuery;
+import static cn.zhangheng.record.http_server.util.HandlerUtils.getClientIP;
+import static cn.zhangheng.record.http_server.util.HandlerUtils.parseQuery;
 
 /**
  * @author: ZhangHeng
@@ -52,7 +53,12 @@ public class FileResourcesHandler extends AnnotationHandler {
     }
 
     /**
-     * 录制文件浏览/下载：整个 /fileRes 前缀共用一套鉴权
+     * 录制文件浏览/下载（普通口令可用，但只能看到监听统计日志）：
+     * <ul>
+     *     <li>普通口令：目录正常展开，文件只返回 ***监听.log，可直接看统计图；</li>
+     *     <li>操作秘钥（秘钥令牌）：完整文件列表，可下载/播放录制视频。</li>
+     * </ul>
+     * 文件路径只允许落在该房间录制根目录内，见 {@link #resolveWithinBase}。
      */
     @OperationLog(value = "浏览/下载录制文件", module = "文件资源")
     @Endpoint(value = "/", auth = AuthPolicy.NORMAL)
@@ -62,38 +68,39 @@ public class FileResourcesHandler extends AnnotationHandler {
         Message<Object> message = ctx.message();
         RoomFileModel model = checkRoomKey(query, message);
         if (model != null) {
+            // 本次请求是否已到秘钥级：决定文件可见范围与能否下载
+            boolean secretLevel = CheckUtils.authLevel(httpExchange) >= CheckUtils.LEVEL_SECRET;
             String path = query.getOrDefault("path", "./");
             Room room = model.getMain().getRoom();
             String basePathStr = RoomUtils.getBasePathStr(room);
-            Path targetPath = Paths.get(basePathStr, path);
-            if (Files.exists(targetPath)) {
+            Path basePath = Paths.get(basePathStr).toAbsolutePath().normalize();
+            Path targetPath = resolveWithinBase(basePath, path);
+            if (targetPath == null) {
+                message.setCode(1);
+                message.setTitle("路径不合法！");
+                message.setMessage("只能访问当前房间录制目录内的文件：" + path);
+            } else if (Files.exists(targetPath)) {
                 if (Files.isDirectory(targetPath)) {
                     try {
-                        Predicate<FilePageUtils.FileResult> filePredicate = null;
-//                        if (!"127.0.0.1".equals(getClientIP(httpExchange))) {
-//                            filePredicate = r -> {
-//                                if ("file".equals(r.getType())) {
-//                                    String name = r.getName();
-//                                    return !name.endsWith(".mp4") &&
-//                                            !name.endsWith(".flv") &&
-//                                            !name.endsWith("视频转换.log") &&
-//                                            !name.endsWith("视频下载.log")
-//                                            ;
-//                                }
-//                                return true;
-//                            };
-//                        }
+                        // 普通口令只放行目录与监听统计日志，视频等其它文件对普通口令隐藏
+                        Predicate<FilePageUtils.FileResult> filePredicate = secretLevel ? null
+                                : r -> "folder".equals(r.getType()) || isStatLog(r.getName());
                         int pageNum = Integer.parseInt(query.getOrDefault("pageNum", "1"));
                         int pageSize = Integer.parseInt(query.getOrDefault("pageSize", "50"));
                         // 返回给前端的 path 相对房间录制根目录计算（前端会原样回传）
                         FilePageUtils.FilePageResult filePageResult = FilePageUtils.getFilePage(
-                                Paths.get(basePathStr), targetPath, pageNum, pageSize, filePredicate);
+                                basePath, targetPath, pageNum, pageSize, filePredicate);
                         message.setData(filePageResult);
                     } catch (Exception e) {
                         message.setCode(1);
                         message.setTitle(ThrowableUtil.getAllCauseMessage(e));
                         message.setMessage(ThrowableUtil.toString(e));
                     }
+                } else if (!secretLevel && !isStatLog(targetPath.getFileName().toString())) {
+                    // 列表里已经藏起来了，这里再兜一次直接拼路径访问
+                    message.setCode(1);
+                    message.setTitle("需要操作秘钥");
+                    message.setMessage("普通口令只能查看监听统计，下载/播放录制文件需要操作秘钥（设备标识 ID）");
                 } else {
                     // 视频播放会产生大量 Range 分片；只记录“首次文件请求”（无 Range 或从 0 开始），
                     // 后续分片不再写操作日志，避免把审计日志淹没。
@@ -112,9 +119,15 @@ public class FileResourcesHandler extends AnnotationHandler {
         responseJson(httpExchange, message);
     }
 
+    /** 普通口令可读的监听统计日志（MonitorLogParser 只解析这类文件） */
+    private static boolean isStatLog(String fileName) {
+        return fileName != null && fileName.toLowerCase().endsWith("监听.log");
+    }
+
     /**
      * 监听日志统计：解析目录里的 ***监听.log，返回时间序列给前端画统计图。
      * path 可以是日期目录，也可以直接指向某个 .log 文件。
+     * 普通口令即可查看（统计图表对所有持普通口令的访客开放）。
      */
     @Endpoint(value = "/stats", auth = AuthPolicy.NORMAL)
     public void stats(RequestContext ctx) throws IOException {
@@ -126,11 +139,23 @@ public class FileResourcesHandler extends AnnotationHandler {
         }
         String path = query.getOrDefault("path", "./");
         Room room = model.getMain().getRoom();
-        String basePathStr = RoomUtils.getBasePathStr(room);
-        Path targetPath = Paths.get(basePathStr, path);
+        Path targetPath = resolveWithinBase(Paths.get(RoomUtils.getBasePathStr(room)).toAbsolutePath().normalize(), path);
+        if (targetPath == null) {
+            message.setCode(1);
+            message.setTitle("路径不合法！");
+            message.setMessage("只能访问当前房间录制目录内的日志：" + path);
+            return;
+        }
         if (!Files.exists(targetPath)) {
             message.setCode(1);
             message.setMessage("路径不存在！" + targetPath);
+            return;
+        }
+        // 只允许解析监听日志：普通口令也能调这个接口，不能让它去逐行读录像文件（既泄露又拖垮磁盘）
+        if (Files.isRegularFile(targetPath) && !isStatLog(targetPath.getFileName().toString())) {
+            message.setCode(1);
+            message.setTitle("只支持监听日志");
+            message.setMessage("统计接口只解析 ***监听.log 文件：" + path);
             return;
         }
         try {
@@ -349,6 +374,42 @@ public class FileResourcesHandler extends AnnotationHandler {
         }
     }
 
+
+    /**
+     * 把前端传入的相对路径解析到房间录制根目录内。
+     * 任何逃出根目录的写法（../、绝对路径、符号链接指向外部）都返回 null，
+     * 避免普通令牌 + path 参数读取或遍历机器上的任意文件。
+     *
+     * @param base 已 normalize 的绝对根目录
+     * @param path 前端传入的相对路径
+     * @return 归一化后的目标路径；越界返回 null
+     */
+    private Path resolveWithinBase(Path base, String path) {
+        try {
+            String relative = (path == null || path.trim().isEmpty()) ? "./" : path.trim();
+            // "/"、"\"" 开头的路径在 Windows 上会被当成“当前盘根目录”，必须显式拒绝
+            if (relative.startsWith("/") || relative.startsWith("\\")) {
+                return null;
+            }
+            Path target = base.resolve(relative).normalize();
+            if (!target.startsWith(base)) {
+                return null;
+            }
+            if (Files.exists(target)) {
+                // 跟随符号链接后再校验一次，防止链接指向根目录之外；
+                // 返回值仍用未解链接的 target，保证前端拿到的相对 path 与列表一致
+                Path realBase = base.toRealPath();
+                Path realTarget = target.toRealPath();
+                if (!realTarget.startsWith(realBase)) {
+                    return null;
+                }
+            }
+            return target;
+        } catch (Exception e) {
+            log.warn("解析录制文件路径失败：base={}, path={}, err={}", base, path, ThrowableUtil.getAllCauseMessage(e));
+            return null;
+        }
+    }
 
     private RoomFileModel checkRoomKey(Map<String, String> query, Message msg) {
         String key = query.get("key");

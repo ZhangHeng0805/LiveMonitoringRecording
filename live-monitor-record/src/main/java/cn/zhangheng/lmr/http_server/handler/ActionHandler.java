@@ -1,6 +1,7 @@
 package cn.zhangheng.lmr.http_server.handler;
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
@@ -8,13 +9,16 @@ import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.douyin.browser.DouYinUrlParse;
 import cn.zhangheng.record.activation.TrialState;
 import cn.zhangheng.record.bean.Setting;
-import cn.zhangheng.record.httpServer.annotation.OperationLog;
-import cn.zhangheng.record.httpServer.router.AnnotationHandler;
-import cn.zhangheng.record.httpServer.router.AuthPolicy;
-import cn.zhangheng.record.httpServer.router.Endpoint;
-import cn.zhangheng.record.httpServer.router.RateLimit;
-import cn.zhangheng.record.httpServer.router.RequestContext;
-import cn.zhangheng.record.httpServer.util.JWTUtil;
+import cn.zhangheng.record.http_server.annotation.OperationLog;
+import cn.zhangheng.record.http_server.router.AnnotationHandler;
+import cn.zhangheng.record.http_server.router.AuthPolicy;
+import cn.zhangheng.record.http_server.router.Endpoint;
+import cn.zhangheng.record.http_server.router.RateLimit;
+import cn.zhangheng.record.http_server.router.RequestContext;
+import cn.zhangheng.record.http_server.util.HandlerUtils;
+import cn.zhangheng.record.http_server.util.IpBlacklist;
+import cn.zhangheng.record.http_server.util.JWTUtil;
+import cn.zhangheng.record.http_server.util.TokenRegistry;
 import cn.zhangheng.record.service.MonitorMain;
 import cn.zhangheng.record.service.RoomMonitor;
 import cn.zhangheng.record.bean.Room;
@@ -42,7 +46,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import static cn.zhangheng.record.httpServer.util.HandlerUtils.parseRequestBodyStr;
+import static cn.zhangheng.record.http_server.util.HandlerUtils.parseRequestBodyStr;
 import static cn.zhangheng.lmr.http_server.util.CheckUtils.*;
 
 
@@ -83,12 +87,17 @@ public class ActionHandler extends AnnotationHandler {
      * 换秘钥令牌：用操作秘钥校验，接口本身必须公开，否则会死循环
      */
     @Endpoint(value = "/auth", auth = AuthPolicy.PUBLIC)
+    @RateLimit(configKey = "server.api.secretTokenPerMinute", limit = 10)
     public void auth(RequestContext ctx) {
         Message<Object> msg = ctx.message();
+        // 黑名单只拦「发牌」这一步：被拉黑的来源拿不到新令牌
+        if (rejectBlockedIp(ctx, msg)) {
+            return;
+        }
         Map<String, String> query = ctx.query();
         if (checkActionKey(query, msg)) {
             long expireSec = ConfigKit.get(Setting.class).getApiExpireSec();
-            String token = JWTUtil.generateApiToken(expireSec);
+            String token = JWTUtil.generateApiToken(expireSec, clientIp(ctx), userAgent(ctx));
             msg.setMessage("秘钥令牌签发成功！");
             JSONObject data = new JSONObject();
             data.set("token", token);
@@ -109,6 +118,9 @@ public class ActionHandler extends AnnotationHandler {
     @RateLimit(configKey = "server.api.publicTokenPerMinute", limit = 30)
     public void token(RequestContext ctx) {
         Message<Object> msg = ctx.message();
+        if (rejectBlockedIp(ctx, msg)) {
+            return;
+        }
         Setting setting = ConfigKit.get(Setting.class);
         if (!setting.isPublicTokenEnabled()) {
             msg.setCode(1);
@@ -116,7 +128,7 @@ public class ActionHandler extends AnnotationHandler {
             return;
         }
         long expireSec = setting.getPublicTokenExpireSec();
-        String token = JWTUtil.generatePublicToken(expireSec);
+        String token = JWTUtil.generatePublicToken(expireSec, clientIp(ctx), userAgent(ctx));
         msg.setMessage("普通接口令牌签发成功！");
         JSONObject data = new JSONObject();
         data.set("token", token);
@@ -124,6 +136,250 @@ public class ActionHandler extends AnnotationHandler {
         data.set("expireSec", expireSec);
         data.set("expireAt", System.currentTimeMillis() + expireSec * 1000);
         msg.setData(data);
+    }
+
+    /**
+     * 令牌状态：当前版本号、已单点吊销的令牌数、注册表文件位置
+     */
+    @Endpoint(value = "/tokenStatus", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT)
+    public void tokenStatus(RequestContext ctx) {
+        Message<Object> msg = ctx.message();
+        msg.setData(TokenRegistry.stats());
+        msg.setMessage("令牌状态获取成功");
+    }
+
+    /**
+     * 已签发令牌列表：单点吊销前先看清「有哪些令牌」，再挑一条吊销。
+     * 只返回 jti/类型/时间/来源等元信息，不返回令牌本体。
+     */
+    @Endpoint(value = "/tokenList", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT)
+    public void tokenList(RequestContext ctx) {
+        Message<Object> msg = ctx.message();
+        int limit = 50;
+        String raw = StrUtil.trimToEmpty(ctx.query().get("limit"));
+        if (StrUtil.isNotBlank(raw)) {
+            try {
+                limit = Math.max(1, Math.min(300, Integer.parseInt(raw)));
+            } catch (NumberFormatException ignored) {
+                limit = 50;
+            }
+        }
+        JSONObject data = new JSONObject();
+        data.set("version", TokenRegistry.currentVersion());
+        // 标出本次请求携带的令牌，前端好标「本机」
+        data.set("currentJti", StrUtil.trimToEmpty(JWTUtil.getJti(bearerToken(ctx))));
+        JSONArray listArr = new JSONArray();
+        for (Map<String, Object> row : TokenRegistry.list(limit)) {
+            listArr.add(JSONUtil.parseObj(row));
+        }
+        data.set("list", listArr);
+        msg.setData(data);
+        msg.setMessage("令牌列表获取成功");
+    }
+
+    /**
+     * IP 黑名单：被拉黑的来源无法获取令牌（普通令牌和秘钥令牌都拦）
+     */
+    @Endpoint(value = "/ipBlacklist", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT)
+    public void ipBlacklist(RequestContext ctx) {
+        Message<Object> msg = ctx.message();
+        JSONArray arr = new JSONArray();
+        for (Map<String, Object> row : IpBlacklist.list()) {
+            arr.add(JSONUtil.parseObj(row));
+        }
+        JSONObject data = new JSONObject();
+        data.set("selfIp", clientIp(ctx));
+        data.set("stats", JSONUtil.parseObj(IpBlacklist.stats()));
+        data.set("list", arr);
+        msg.setData(data);
+        msg.setMessage("IP 黑名单获取成功");
+    }
+
+    /**
+     * 拉黑一个 IP / 通配 / 网段
+     */
+    @OperationLog(value = "拉黑 IP", module = "安全")
+    @Endpoint(value = "/addIpBlacklist", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
+    public void addIpBlacklist(RequestContext ctx) throws IOException {
+        Message<Object> msg = ctx.message();
+        Map<String, String> query = ctx.query();
+        String rule = StrUtil.trimToEmpty(query.get("ip"));
+        String reason = StrUtil.trimToEmpty(query.get("reason"));
+        String minutesRaw = StrUtil.trimToEmpty(query.get("minutes"));
+        if (StrUtil.isBlank(rule) || StrUtil.isBlank(minutesRaw)) {
+            try {
+                JSONObject body = JSONUtil.parseObj(ctx.body());
+                if (StrUtil.isBlank(rule)) rule = StrUtil.trimToEmpty(body.getStr("ip"));
+                if (StrUtil.isBlank(reason)) reason = StrUtil.trimToEmpty(body.getStr("reason"));
+                if (StrUtil.isBlank(minutesRaw)) minutesRaw = StrUtil.trimToEmpty(body.getStr("minutes"));
+            } catch (Exception ignored) {
+                // 没有请求体就按 query 处理
+            }
+        }
+        long minutes = 0L;
+        if (StrUtil.isNotBlank(minutesRaw)) {
+            try {
+                minutes = Math.max(0L, Long.parseLong(minutesRaw.trim()));
+            } catch (NumberFormatException e) {
+                minutes = 0L;
+            }
+        }
+        String err = IpBlacklist.add(rule, reason, minutes, clientIp(ctx));
+        if (StrUtil.isNotBlank(err)) {
+            msg.setCode(1);
+            msg.setMessage(err);
+            return;
+        }
+        JSONObject data = new JSONObject();
+        data.set("ip", rule);
+        msg.setData(data);
+        msg.setMessage(minutes > 0
+                ? "已拉黑 " + rule + "，" + minutes + " 分钟后自动解除"
+                : "已拉黑 " + rule + "，该来源将无法获取令牌");
+    }
+
+    /**
+     * 解除拉黑
+     */
+    @OperationLog(value = "解除 IP 黑名单", module = "安全")
+    @Endpoint(value = "/removeIpBlacklist", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
+    public void removeIpBlacklist(RequestContext ctx) throws IOException {
+        Message<Object> msg = ctx.message();
+        String rule = StrUtil.trimToEmpty(ctx.query().get("ip"));
+        if (StrUtil.isBlank(rule)) {
+            try {
+                rule = StrUtil.trimToEmpty(JSONUtil.parseObj(ctx.body()).getStr("ip"));
+            } catch (Exception ignored) {
+                // 没有请求体就按 query 处理
+            }
+        }
+        if (StrUtil.isBlank(rule)) {
+            msg.setCode(1);
+            msg.setMessage("缺少参数 ip");
+            return;
+        }
+        if (!IpBlacklist.remove(rule)) {
+            msg.setCode(1);
+            msg.setMessage("黑名单里没有 " + rule);
+            return;
+        }
+        JSONObject data = new JSONObject();
+        data.set("ip", rule);
+        msg.setData(data);
+        msg.setMessage("已解除 " + rule + " 的拉黑");
+    }
+
+    /**
+     * 黑名单拦截：命中就写回统一响应并通知调用方提前返回
+     */
+    private static boolean rejectBlockedIp(RequestContext ctx, Message<Object> msg) {
+        String ip = clientIp(ctx);
+        if (!IpBlacklist.isBlocked(ip)) {
+            return false;
+        }
+        log.warn("已拒绝黑名单 IP {} 获取令牌：{}", ip, ctx.routePath());
+        msg.setCode(1);
+        msg.setMessage("当前 IP（" + ip + "）已被限制获取令牌");
+        // data.blocked 让前端区分「秘钥输错」和「来源被拉黑」：前者可重试，后者换秘钥也没用
+        JSONObject data = new JSONObject();
+        data.set("blocked", true);
+        data.set("ip", ip);
+        msg.setData(data);
+        return true;
+    }
+
+    /**
+     * 吊销全部令牌（单点失效的反面）：版本号 +1，所有已签发令牌立即作废，
+     * 包括调用本接口的这台浏览器，需要重新输入操作秘钥。
+     */
+    @OperationLog(value = "吊销全部令牌", module = "安全")
+    @Endpoint(value = "/revokeAllTokens", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
+    public void revokeAllTokens(RequestContext ctx) {
+        Message<Object> msg = ctx.message();
+        long version = TokenRegistry.revokeAll();
+        JSONObject data = new JSONObject();
+        data.set("version", version);
+        msg.setData(data);
+        msg.setMessage("已吊销全部令牌（版本 " + version + "），所有设备需重新验证");
+    }
+
+    /**
+     * 单点吊销：只让指定的 jti 失效，其它设备不受影响。
+     * jti 可以传参，也可以省略——省略时吊销「本次请求携带的令牌」。
+     */
+    @OperationLog(value = "吊销指定令牌", module = "安全")
+    @Endpoint(value = "/revokeToken", auth = AuthPolicy.PRIVATE, match = Endpoint.Match.EXACT, methods = {"POST"})
+    public void revokeToken(RequestContext ctx) throws IOException {
+        Message<Object> msg = ctx.message();
+        Map<String, String> query = ctx.query();
+        String jti = StrUtil.trimToEmpty(query.get("jti"));
+        String expRaw = StrUtil.trimToEmpty(query.get("exp"));
+        if (StrUtil.isBlank(jti) || StrUtil.isBlank(expRaw)) {
+            try {
+                JSONObject body = JSONUtil.parseObj(ctx.body());
+                if (StrUtil.isBlank(jti)) jti = StrUtil.trimToEmpty(body.getStr("jti"));
+                if (StrUtil.isBlank(expRaw)) expRaw = StrUtil.trimToEmpty(body.getStr("exp"));
+            } catch (Exception ignored) {
+                // 没有请求体就按 query 处理
+            }
+        }
+        if (StrUtil.isBlank(jti)) {
+            // 不传 jti 时默认吊销「本次请求携带的令牌」，方便做「退出当前设备」
+            String token = bearerToken(ctx);
+            if (StrUtil.isNotBlank(token)) {
+                jti = StrUtil.trimToEmpty(JWTUtil.getJti(token));
+                if (StrUtil.isBlank(expRaw)) {
+                    long expAt = JWTUtil.getExpireAt(token);
+                    if (expAt > 0) expRaw = String.valueOf(expAt);
+                }
+            }
+        }
+        if (StrUtil.isBlank(jti)) {
+            msg.setCode(1);
+            msg.setMessage("缺少参数 jti（令牌标识）");
+            return;
+        }
+        long exp = 0L;
+        if (StrUtil.isNotBlank(expRaw)) {
+            try {
+                exp = Long.parseLong(expRaw.trim());
+            } catch (NumberFormatException e) {
+                exp = 0L;
+            }
+        }
+        TokenRegistry.revoke(jti, exp);
+        JSONObject data = new JSONObject();
+        data.set("jti", jti);
+        msg.setData(data);
+        msg.setMessage("已吊销该令牌，其它设备不受影响");
+    }
+
+    /**
+     * 从 Authorization: Bearer 头取令牌
+     */
+    private static String bearerToken(RequestContext ctx) {
+        String header = ctx.exchange().getRequestHeaders().getFirst("Authorization");
+        if (StrUtil.isBlank(header)) return null;
+        String value = header.trim();
+        if (!value.regionMatches(true, 0, "Bearer ", 0, 7)) return null;
+        return value.substring(7).trim();
+    }
+
+    /** 签发来源 IP，用于令牌列表区分设备 */
+    private static String clientIp(RequestContext ctx) {
+        try {
+            return HandlerUtils.getClientIP(ctx.exchange());
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 签发来源 UA，截断后入库，避免一条超长 UA 把列表撑爆 */
+    private static String userAgent(RequestContext ctx) {
+        String ua = ctx.exchange().getRequestHeaders().getFirst("User-Agent");
+        if (StrUtil.isBlank(ua)) return "";
+        ua = ua.trim();
+        return ua.length() > 120 ? ua.substring(0, 120) : ua;
     }
 
     /**

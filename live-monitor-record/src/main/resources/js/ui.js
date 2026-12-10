@@ -121,7 +121,10 @@
             card.appendChild(input);
             card.appendChild(error);
         }
-        actions.appendChild(cancelBtn);
+        // alert 没有「取消」语义，之前按钮照样入 DOM 但没设文案，会留一个空白按钮
+        if (kind !== "alert") {
+            actions.appendChild(cancelBtn);
+        }
         actions.appendChild(okBtn);
         card.appendChild(actions);
         mask.appendChild(card);
@@ -202,7 +205,9 @@
                     dlg.input.focus();
                     try { dlg.input.select(); } catch (e) { /* ignore */ }
                 } else {
-                    (dlg.isDanger ? dlg.cancelBtn : dlg.okBtn).focus();
+                    // alert 没有取消按钮，危险色调时也要回落到「知道了」
+                    const focusBtn = dlg.isDanger && dlg.cancelBtn.isConnected ? dlg.cancelBtn : dlg.okBtn;
+                    focusBtn.focus();
                 }
             }, 50);
         });

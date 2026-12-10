@@ -9,6 +9,26 @@ server.auth.publicTokenExpireSec=1800
 server.api.publicTokenPerMinute=30
 #作品解析每IP每分钟次数（0为不限）
 server.api.parsePerMinute=5
+# ============ 埋点上报（client-info） ============
+#每IP每分钟上报次数（正常访客一次页面加载只上报一条，默认 60）
+#server.api.clientInfoPerMinute=60
+#单条埋点请求体字节上限，超过直接丢弃（正常埋点 1-2KB，默认 16384）
+#server.api.clientInfoMaxBytes=16384
+# ============ 带宽测速 / 画质推荐 ============
+#测速接口每IP每分钟次数（0为不限）
+#server.api.speedTestPerMinute=6
+#测速源（静态大文件，逗号分隔）；留空用内置镜像（腾讯云 → 华为云 → 南大 → 阿里云 → Cloudflare）
+#注意：不能填直播流地址，直播流按码率匀速输出，测不出带宽上限
+#server.speedTest.urls=https://mirrors.cloud.tencent.com/ubuntu/ls-lR.gz
+#并发连接数（1-8）：单连接受 TCP 窗口和单机限速影响，多连接汇总才接近真实带宽
+#server.speedTest.threads=4
+#单连接最多下载的字节数与总超时（秒），总流量约等于「连接数 × 该值」
+#server.speedTest.bytes=10000000
+#server.speedTest.timeoutSec=20
+#推荐阈值：单路可用带宽≥该值才推荐对应画质（Mbps）
+#server.speedTest.highMbps=8
+#server.speedTest.middleMbps=4
+
 #微信客户端通用对象
 #notice.weChat.target=文件传输助手
 #息知通知地址

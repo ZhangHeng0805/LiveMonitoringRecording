@@ -914,6 +914,12 @@ function openRoomSettingForm(roomKey, room) {
                   <option value="MIDDLE" ${qualityValue === "MIDDLE" ? "selected" : ""}>中等画质</option>
                   <option value="LOW" ${qualityValue === "LOW" ? "selected" : ""}>最低画质</option>
                 </select>
+                <div class="setx-inline" style="margin-top:.45rem">
+                  <button type="button" class="setx-btn" id="qualitySpeedTestBtn">
+                    <i class="fa fa-tachometer"></i>测速推荐
+                  </button>
+                  <span class="setx-help" style="margin:0" id="qualitySpeedTestHint">按本机实测带宽推荐画质，测完记得保存</span>
+                </div>
                 <p class="setx-help">最高=第一档、中等=中间档、最低=最后一档；改动在下次开播录制时生效。</p>
               </section>
 
@@ -1059,6 +1065,43 @@ function openRoomSettingForm(roomKey, room) {
             ],
             { maxWidth: "min(46rem, 94vw)", hint: roomHint }
         );
+
+        // 「测速推荐」：在本机实测一次下行带宽，按推荐值直接选中画质（仍需点「保存设置」才写回配置）
+        const speedTestBtn = document.getElementById("qualitySpeedTestBtn");
+        if (speedTestBtn) {
+            speedTestBtn.addEventListener("click", async function () {
+                if (speedTestBtn.disabled) return;
+                const hint = document.getElementById("qualitySpeedTestHint");
+                const originalHtml = speedTestBtn.innerHTML;
+                speedTestBtn.disabled = true;
+                speedTestBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i>测速中…';
+                if (hint) hint.textContent = "正在多连接测速，最多 20 秒…";
+                try {
+                    const msg = await getRequest("info/speedTest", {run: "true"}, 60000, "private");
+                    const data = (msg && msg.data) || {};
+                    if (!msg || !msg.success) {
+                        if (hint) hint.textContent = (msg && msg.message) ? msg.message : "测速失败，请稍后重试";
+                        return;
+                    }
+                    const select = document.getElementById("recordQuality");
+                    if (select && data.recommendation) {
+                        select.value = data.recommendation;
+                    }
+                    if (hint) {
+                        hint.textContent = "实测 " + Number(data.mbps || 0).toFixed(1) + " Mbps，已选中「"
+                            + (data.recommendationLabel || normalizeRecordQuality(data.recommendation)) + "」，保存后生效";
+                    }
+                    if (typeof window.refreshNetSpeedComponentBadge === "function") {
+                        window.refreshNetSpeedComponentBadge();
+                    }
+                } catch (e) {
+                    if (hint) hint.textContent = "测速失败：" + (e && e.message ? e.message : e);
+                } finally {
+                    speedTestBtn.disabled = false;
+                    speedTestBtn.innerHTML = originalHtml;
+                }
+            });
+        }
 
         // 底部保存范围：默认写入房间配置文件（永久生效），取消勾选则只改本次运行
         const persistWrap = document.createElement("label");

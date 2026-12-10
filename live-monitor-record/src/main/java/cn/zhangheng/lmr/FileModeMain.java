@@ -22,6 +22,7 @@ import cn.zhangheng.record.bean.enums.RunMode;
 import cn.zhangheng.record.service.MonitorMain;
 import cn.zhangheng.record.util.RoomUtils;
 import cn.zhangheng.record.util.TrayIconUtil;
+import cn.zhangheng.record.video.FlvTranscodeQueue;
 import cn.zhangheng.lmr.bean.RoomFileModel;
 import cn.zhangheng.lmr.bean.RoomJson;
 import com.zhangheng.file.FileUtil;
@@ -70,6 +71,14 @@ public class FileModeMain {
     private static ThreadPoolExecutor ThreadPool = null;
     @Getter
     private static final ConcurrentHashMap<Path, RoomFileModel> roomFileMap = new ConcurrentHashMap<>();
+
+    /**
+     * 新增/恢复监听时的全局锁。
+     * <p>
+     * 按房间加锁只能防"同一房间重复新增"，防不住"不同房间同时新增"一起挤过监听上限。
+     * 这里让「数一遍正在监听的房间 → 写监听文件 → 提交线程」整段串行，上限才是硬的。
+     */
+    private static final Object MONITOR_SLOT_LOCK = new Object();
     @Getter
     private static final ConcurrentHashMap<Room.Platform, Integer> platformMap = new ConcurrentHashMap<>();
     private static final ServerStarterManager starterManager = new ServerStarterManager();
@@ -529,6 +538,10 @@ public class FileModeMain {
                 }
                 // 等等录制任务把文件写完、监听线程退出
                 TimeUnit.SECONDS.sleep(2);
+                // 转码是守护线程，退出前给一个有限宽限，尽量把已排队的录像转完
+                if (!FlvTranscodeQueue.awaitIdle(TimeUnit.SECONDS.toMillis(10))) {
+                    log.warn("退出时仍有转码任务未完成，未转码的录像会保留原始 flv 文件");
+                }
                 try {
                     PlaywrightBrowserFactory.closeBrowser();
                 } catch (Throwable t) {
@@ -583,6 +596,9 @@ public class FileModeMain {
         RoomFileModel model = getModelById(key);
         if (model == null) throw new RuntimeException(key + "直播标识不存在");
         if (model.isRunning()) throw new RuntimeException("直播监听已启动运行,不可重复启动");
+        // 从停止态重新启动同样占一个监听名额，满了就别让它排队
+        String blocked = monitorLimitMessage("启动");
+        if (blocked != null) throw new RuntimeException(blocked);
         submitRoomFileModel(model.getFilePath());
     }
 
@@ -642,13 +658,18 @@ public class FileModeMain {
         String key = object.getPlatform().name() + "-" + object.getId();
         object.setEnable(true);
         object.check();
-        RoomFileModel model = getModelById(key);
-        if (model != null) throw new WarnException(key + "直播监听已存在！");
-        Path path = Paths.get(getBasePath(), key + fileSuffix);
-        FileUtil.mkdir(getBasePath());//若目录不存在直接新建
-        File file = FileUtil.writeString(JSONUtil.toJsonPrettyStr(object), path.toFile(), StandardCharsets.UTF_8);
-        log.info("新增直播监听文件{}创建成功", file.getPath());
-        submitRoomFileModel(file.toPath());
+        synchronized (MONITOR_SLOT_LOCK) {
+            // 重复与上限都在锁内判断：并发新增不同房间时，只有一个能拿到最后一个名额
+            RoomFileModel model = getModelById(key);
+            if (model != null) throw new WarnException(key + "直播监听已存在！");
+            String blocked = monitorLimitMessage("新增");
+            if (blocked != null) throw new WarnException(blocked);
+            Path path = Paths.get(getBasePath(), key + fileSuffix);
+            FileUtil.mkdir(getBasePath());//若目录不存在直接新建
+            File file = FileUtil.writeString(JSONUtil.toJsonPrettyStr(object), path.toFile(), StandardCharsets.UTF_8);
+            log.info("新增直播监听文件{}创建成功", file.getPath());
+            submitRoomFileModel(file.toPath());
+        }
     }
 
 
@@ -685,6 +706,9 @@ public class FileModeMain {
         // 先判重再动文件，避免重复恢复时文件被改名后留下一个没人管的正式文件
         if (getModelById(bean.getPlatform().name() + "-" + bean.getId()) != null)
             throw new RuntimeException("恢复的直播监听已在运行中!");
+        // 恢复等同于新增一路监听，同样受监听上限约束（否则可以从回收站绕开 /addRoom 的限制）
+        String blocked = monitorLimitMessage("恢复");
+        if (blocked != null) throw new WarnException(blocked);
 
         String baseName = StrUtil.isBlank(bean.getName())
                 ? fileName.substring(0, fileName.length() - suffix.length())
@@ -702,6 +726,44 @@ public class FileModeMain {
 
     public static RoomFileModel getModelById(String id) {
         return roomFileMap.values().stream().filter(m -> m.getId().equals(id)).findFirst().orElse(null);
+    }
+
+    /**
+     * 当前正在监听（线程占用中）的房间数。
+     * <p>
+     * 不直接用线程池的 {@code activeCount}：它把"提交监听文件"这类短任务也算进去，
+     * 新增的瞬间会多算一个，拿它当上限口径会把最后一个名额自己吃掉。
+     */
+    public static int runningCount() {
+        int running = 0;
+        for (RoomFileModel model : roomFileMap.values()) {
+            if (model.isRunning()) {
+                running++;
+            }
+        }
+        return running;
+    }
+
+    /**
+     * 监听上限校验：每个正在监听的房间常驻一个线程，线程池容量就是能同时监听的路数。
+     * <p>
+     * 满了还继续新增，任务只会排在队列里，面板上表现为"新增成功但一直没数据"，
+     * 所以提前拦下来，把上限和当前占用一起告诉调用方。
+     *
+     * @param actionDesc 动作描述（新增 / 恢复 / 启动），拼进提示语
+     * @return 拦截原因；还有余量时返回 {@code null}
+     */
+    private static String monitorLimitMessage(String actionDesc) {
+        int limit = ConfigKit.get(Setting.class).getMaxMonitorThreads();
+        if (limit <= 0) {
+            return null;
+        }
+        int running = runningCount();
+        if (running < limit) {
+            return null;
+        }
+        return StrUtil.format("已达监听上限 {} 个（当前正在监听 {} 个），请先停止部分监听再{}！",
+                limit, running, actionDesc);
     }
 
     public static Map<String, Object> getCounter() {

@@ -109,6 +109,14 @@ public class RecorderTask {
             }
 
             @Override
+            public void onSegment(String saveFilePath, long totalBytes, long totalDurationMS) {
+                Recorder.ProgressCallback.super.onSegment(saveFilePath, totalBytes, totalDurationMS);
+                if (actionListener != null) {
+                    actionListener.recorderSegment(saveFilePath, totalBytes, totalDurationMS);
+                }
+            }
+
+            @Override
             public void onError(Throwable throwable, String saveFilePath) {
                 Recorder.ProgressCallback.super.onError(throwable, saveFilePath);
                 if (actionListener != null) {
@@ -138,6 +146,13 @@ public class RecorderTask {
         void recorderStart(String url, String saveFilePath, String definition);
 
         void recorderComplete(String saveFilePath, long totalBytes, long totalDurationMS);
+
+        /**
+         * 分段录制中非末尾分段写完（最后一段仍走 recorderComplete）
+         */
+        default void recorderSegment(String saveFilePath, long totalBytes, long totalDurationMS) {
+            recorderComplete(saveFilePath, totalBytes, totalDurationMS);
+        }
 
         void recorderError(Throwable throwable, String saveFilePath);
 

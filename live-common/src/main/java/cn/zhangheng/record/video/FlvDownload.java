@@ -8,8 +8,10 @@ import com.zhangheng.util.ThrowableUtil;
 import lombok.Getter;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @author: ZhangHeng
@@ -19,6 +21,32 @@ import java.util.*;
  * @description: FLV视频下载
  */
 public class FlvDownload extends FFmpegService {
+    /**
+     * 正在下载的实例：JVM 关闭时统一清理。
+     * 之前每个实例在构造器里注册一个关闭钩子，录制反复重开/切画质/分段时钩子会一直累积，
+     * 既泄漏实例引用，退出时也会对已经结束的下载器重复 stop。这里改成全局唯一钩子 + 运行中集合。
+     */
+    private static final Set<FlvDownload> RUNNING_DOWNLOADS = ConcurrentHashMap.newKeySet();
+
+    static {
+        try {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                for (FlvDownload download : RUNNING_DOWNLOADS) {
+                    try {
+                        if (download.isRunning()) {
+                            download.log.debug("程序关闭，自动关闭FFmpeg下载");
+                            download.stop(true);
+                        }
+                    } catch (Throwable ignored) {
+                        // 退出阶段任何异常都不应阻断其它下载器收尾
+                    }
+                }
+            }, "flv-download-shutdown"));
+        } catch (IllegalStateException ignored) {
+            // JVM 已在关闭流程中（例如单元测试/重复加载），忽略即可
+        }
+    }
+
     private LogUtil logUtil = null;
     @Getter
     private final FFmpegProgress ffmpegProgress = new FFmpegProgress();
@@ -29,13 +57,6 @@ public class FlvDownload extends FFmpegService {
 
     public FlvDownload(String ffmpegPath) {
         super(ffmpegPath);
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            if (isRunning()) {
-                //程序关闭，自动关闭浏览器
-                log.debug("程序关闭，自动关闭FFmpeg下载");
-                stop(true);
-            }
-        }));
     }
 
     public void download(String url, String file, Map<String, String> headers) {
@@ -47,6 +68,7 @@ public class FlvDownload extends FFmpegService {
                 log.error("视频下载日志生成失败" + ThrowableUtil.getAllCauseMessage(e));
             }
         }
+        RUNNING_DOWNLOADS.add(this);
         try {
             List<String> commands = new ArrayList<>();
             List<String> baseList = Arrays.asList(
@@ -83,18 +105,47 @@ public class FlvDownload extends FFmpegService {
                 }
             }
             commands.addAll(baseList);
-            run(commands);
+            int exitCode = run(commands);
+            checkExitCode(exitCode, file);
         } catch (InterruptedException e) {
             log.error("视频下载失败: {}", ThrowableUtil.getAllCauseMessage(e));
         } catch (IOException e) {
             throw new RuntimeException(e);
         } finally {
+            RUNNING_DOWNLOADS.remove(this);
             if (logUtil != null) {
                 logUtil.log("下载结束！" + file);
                 logUtil.log(ffmpegProgress.toString());
                 logUtil.close();
             }
         }
+    }
+
+    /**
+     * FFmpeg 退出码校验：
+     * 之前完全不看退出码，403、磁盘写满、取流失败都会被当成“正常录完”，文件被当作成功记录。
+     * 这里只把“一个字节都没写出来”的非零退出版本判为失败（启动即失败），
+     * 已经录到数据的非零退出（常见于主播下播、连接被重置）记录告警后按本段正常结束处理：
+     * Recorder 收尾时会照常登记文件，若房间仍在直播则由上层自动重新开录。
+     */
+    private void checkExitCode(int exitCode, String file) {
+        if (logUtil != null) {
+            logUtil.log("FFmpeg 退出码：" + exitCode + (isStopRequested() ? "（主动停止）" : ""));
+        }
+        if (exitCode == 0 || isStopRequested()) {
+            return;
+        }
+        long size = 0L;
+        try {
+            if (Files.exists(Paths.get(file))) {
+                size = Files.size(Paths.get(file));
+            }
+        } catch (IOException ignored) {
+        }
+        if (size <= 0) {
+            throw new RuntimeException("FFmpeg 异常退出(exitCode=" + exitCode + ")，未写入任何数据：" + file);
+        }
+        log.warn("FFmpeg 非正常退出(exitCode={})，已写入 {} 字节，按本段录制正常结束处理：{}", exitCode, size, file);
     }
 
     /**

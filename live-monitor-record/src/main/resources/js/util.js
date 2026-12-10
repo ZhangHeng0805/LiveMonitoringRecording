@@ -16,22 +16,36 @@ function escapeHtml(value) {
 }
 
 /**
- * 安全 URL：只放行 http/https/相对路径/data/blob，其它协议（javascript:、file: 等）一律降级
+ * 安全 URL 校验，返回**原始**字符串（不做 HTML 转义）。
+ * 专供 setAttribute("src", ...) / el.src = ... / el.href = ... 这类不过 HTML 解析的场景：
+ * 这些地方塞进转义后的 &amp;，浏览器会原样发给服务器，带签名的 CDN 图片（抖音封面）直接 403。
  * @param {*} value
  * @param {string} [fallback="#"]
- * @returns {string} 可直接写入 href/src 的转义后字符串
+ * @returns {string} 通过协议白名单的原始 URL
  */
-function safeUrl(value, fallback) {
+function safeUrlRaw(value, fallback) {
     const fb = fallback || "#";
-    if (!value) return escapeHtml(fb);
+    if (!value) return fb;
     const url = String(value).trim();
     if (/^(https?:)?\/\//i.test(url) ||
         /^(\.|\.\.)?\//.test(url) ||
         url.startsWith("data:image/") ||
         url.startsWith("blob:")) {
-        return escapeHtml(url);
+        return url;
     }
-    return escapeHtml(fb);
+    return fb;
+}
+
+/**
+ * 安全 URL：只放行 http/https/相对路径/data/blob，其它协议（javascript:、file: 等）一律降级
+ * 返回值已做 HTML 转义，**只能用于拼 innerHTML / 模板字符串**；
+ * 走 JS 赋值的地方请用 safeUrlRaw。
+ * @param {*} value
+ * @param {string} [fallback="#"]
+ * @returns {string} 可直接写入 innerHTML 的转义后字符串
+ */
+function safeUrl(value, fallback) {
+    return escapeHtml(safeUrlRaw(value, fallback));
 }
 
 /**
@@ -48,168 +62,7 @@ function isRemoteImageUrl(value) {
     return !url.includes("\\");
 }
 
-/* ==========================================================================
- * 接口令牌（三级鉴权）
- * 页面托管在 GitHub Pages、后端经 cpolar 暴露时属于跨站访问，浏览器会拦截
- * 第三方 Cookie，因此鉴权改为「令牌 + Authorization: Bearer」：
- *   1. 普通令牌：action/token 公开签发（无需秘钥），只能访问普通/只读接口；
- *   2. 秘钥令牌：action/auth?actionKey=xxx 用操作秘钥换取，可访问私密接口；
- *   3. 同源直连后端时仍兼容 Cookie 会话，服务端两种都认。
- * ========================================================================== */
-const TOKEN_KIND = {NORMAL: "normal", SECRET: "secret"};
-const TOKEN_KEYS = {
-    normal: {token: "lmr.api.pubToken", exp: "lmr.api.pubTokenExp"},
-    // legacy* 是旧版单一令牌的存储键，读到后迁移成秘钥令牌（后端仍认旧令牌类型）
-    secret: {
-        token: "lmr.api.secretToken",
-        exp: "lmr.api.secretTokenExp",
-        legacyToken: "lmr.api.token",
-        legacyExp: "lmr.api.tokenExp",
-    },
-};
-const API_TOKEN_MIN_LEFT = 5 * 60 * 1000; // 剩余不足 5 分钟即提前续期
-
-/**
- * 本次页面会话是否已验证过操作秘钥。
- * 页面加载时如果已有有效的秘钥令牌（上次验证后持久化下来的），直接视为已验证；
- * 令牌过期但记住着秘钥时，可选秘钥接口会静默续期，不再要求用户重复输入。
- */
-window.lmrSecretVerified = false;
-
-function isSecretVerified() {
-    return window.lmrSecretVerified === true;
-}
-
-function markSecretVerified() {
-    window.lmrSecretVerified = true;
-}
-
-function readToken(kind) {
-    const keys = TOKEN_KEYS[kind];
-    try {
-        let token = window.localStorage.getItem(keys.token);
-        let exp = Number(window.localStorage.getItem(keys.exp) || 0);
-        if (!token && keys.legacyToken) {
-            token = window.localStorage.getItem(keys.legacyToken);
-            exp = Number(window.localStorage.getItem(keys.legacyExp) || 0);
-        }
-        return {token: token, exp: exp};
-    } catch (e) {
-        return {token: null, exp: 0};
-    }
-}
-
-function saveToken(kind, token, expireSec) {
-    const keys = TOKEN_KEYS[kind];
-    try {
-        window.localStorage.setItem(keys.token, token);
-        window.localStorage.setItem(keys.exp, String(Date.now() + expireSec * 1000));
-    } catch (e) {
-        // 隐私模式下 localStorage 不可用，退化为每次现取
-    }
-}
-
-function clearToken(kind) {
-    const keys = TOKEN_KEYS[kind];
-    if (kind === TOKEN_KIND.SECRET) window.lmrSecretVerified = false;
-    try {
-        window.localStorage.removeItem(keys.token);
-        window.localStorage.removeItem(keys.exp);
-        if (keys.legacyToken) {
-            window.localStorage.removeItem(keys.legacyToken);
-            window.localStorage.removeItem(keys.legacyExp);
-        }
-    } catch (e) {
-    }
-}
-
-function isTokenValid(kind) {
-    const t = readToken(kind);
-    return !!t.token && t.exp - Date.now() > API_TOKEN_MIN_LEFT;
-}
-
-// 页面加载时如果已有有效的秘钥令牌，直接视为本次已验证：
-// 令牌就是上次验证后持久化下来的凭证，换页面/刷新不应该再让用户重复验证。
-// 令牌过期但还记住着秘钥时，由可选秘钥请求静默续期（见 authFetch）。
-window.lmrSecretVerified = isTokenValid(TOKEN_KIND.SECRET);
-
-let publicTokenTask = null;
-
-/**
- * 确保拿到可用的普通令牌（公开接口签发，失败不弹秘钥框）
- * @param {boolean} [force] 强制重新换取（令牌被拒时使用）
- * @returns {Promise<string>}
- */
-function ensurePublicToken(force) {
-    if (!force && isTokenValid(TOKEN_KIND.NORMAL)) return Promise.resolve(readToken(TOKEN_KIND.NORMAL).token);
-    if (publicTokenTask) return publicTokenTask;
-    publicTokenTask = (async function () {
-        const url = (window.MainUrl || "") + "action/token";
-        const res = await fetch(url, {credentials: "omit"});
-        if (!res.ok) throw new Error("获取普通接口令牌失败：" + res.status);
-        const msg = await res.json();
-        if (!msg || msg.code !== 0 || !msg.data || !msg.data.token) {
-            throw new Error((msg && msg.message) || "普通接口令牌签发失败");
-        }
-        saveToken(TOKEN_KIND.NORMAL, msg.data.token, msg.data.expireSec || 1800);
-        return msg.data.token;
-    })();
-    return publicTokenTask.finally(function () {
-        publicTokenTask = null;
-    });
-}
-
-let secretTokenTask = null;
-
-/**
- * 确保拿到可用的秘钥令牌：没有秘钥时弹「操作验证」输入框
- * @param {boolean} [force] 强制重新换取（令牌被拒时使用）
- * @param {string} [presetKey] 调用方已经收集到的操作秘钥（如操作确认框刚输入的），优先使用，避免二次弹框
- * @returns {Promise<string>}
- */
-function ensureSecretToken(force, presetKey) {
-    if (!force && isTokenValid(TOKEN_KIND.SECRET)) return Promise.resolve(readToken(TOKEN_KIND.SECRET).token);
-    if (secretTokenTask) return secretTokenTask;
-    secretTokenTask = (async function () {
-        let key = presetKey || null;
-        try {
-            if (!key) key = window.localStorage.getItem("actionKey");
-        } catch (e) {
-        }
-        if (!key && typeof window.promptActionKey === "function") {
-            key = await window.promptActionKey();
-        }
-        if (!key) {
-            // 用户关掉验证框：抛“已取消”，让调用方中止本次操作，而不是静默退回 Cookie 继续请求
-            const err = new Error("已取消操作秘钥验证");
-            err.cancelled = true;
-            throw err;
-        }
-        const url = (window.MainUrl || "") + "action/auth?actionKey=" + encodeURIComponent(key);
-        const res = await fetch(url, {credentials: "omit"});
-        if (!res.ok) throw new Error("获取秘钥令牌失败：" + res.status);
-        const msg = await res.json();
-        if (!msg || msg.code !== 0 || !msg.data || !msg.data.token) {
-            throw new Error((msg && msg.message) || "操作秘钥错误");
-        }
-        saveToken(TOKEN_KIND.SECRET, msg.data.token, msg.data.expireSec || 3600);
-        // 秘钥校验通过：令牌会持久化，后续页面/刷新可直接复用，不需要重复验证
-        markSecretVerified();
-        // 「记住秘钥」等校验通过后再落盘，错误秘钥不会覆盖已记住的正确值
-        if (typeof window.persistPendingActionKey === "function") {
-            window.persistPendingActionKey(key);
-        }
-        return msg.data.token;
-    })();
-    return secretTokenTask.finally(function () {
-        secretTokenTask = null;
-    });
-}
-
-// 兼容旧调用名：老代码里的「接口令牌」就是秘钥令牌
-function ensureApiToken(force) {
-    return ensureSecretToken(force);
-}
+/* 令牌的存取/换取已抽到公共 js/auth.js（必须先加载 auth.js），此处只保留接口鉴权规则 */
 
 /* ==========================================================================
  * 接口鉴权规则表（前端可配置，与后端三级鉴权一一对应）
@@ -248,10 +101,11 @@ const API_AUTH_DEFAULT_MODE = API_AUTH_MODE.NORMAL;
 const API_AUTH_RULES = [
     {match: "action/auth", mode: API_AUTH_MODE.PUBLIC},              // 秘钥换秘钥令牌，本身必须公开
     {match: "action/token", mode: API_AUTH_MODE.PUBLIC},             // 公开签发普通令牌
-    {match: "client-info/index", mode: API_AUTH_MODE.PUBLIC},        // 会话 Cookie 续期
+    // 会话刷新端点已停用（只回 200，不再下发 Cookie/令牌）；保留 PUBLIC 规则，
+    // 免得浏览器里缓存的旧脚本请求它时落到默认 NORMAL 规则上触发 403
+    {match: "client-info/index", mode: API_AUTH_MODE.PUBLIC},
     // {match: "client-info/log", mode: API_AUTH_MODE.PRIVATE},         // 埋点日志原文含 IP，属私密
     {match: "client-info/", mode: API_AUTH_MODE.PUBLIC},             // 埋点上报
-    // {match: "info/", mode: API_AUTH_MODE.PUBLIC},                    // 线程/计数只读
     {match: "api/videoParsing", mode: API_AUTH_MODE.NORMAL},         // 抖音作品解析：普通令牌
     {match: "api/rooms", mode: API_AUTH_MODE.OPTIONAL_SECRET},        // 房间列表：验证过秘钥给全量，否则脱敏
     // 普通接口，但携带秘钥令牌时后端返回未脱敏数据；未验证/令牌过期则保持脱敏
@@ -260,7 +114,8 @@ const API_AUTH_RULES = [
     {match: "device/", mode: API_AUTH_MODE.OPTIONAL_SECRET},         // 设备监控：验证秘钥给完整信息，否则路径/主机名等脱敏
     {match: "action/refresh", mode: API_AUTH_MODE.NORMAL},
     {match: "action/parseDouYinLink", mode: API_AUTH_MODE.NORMAL},
-    // {match: "fileRes/", mode: API_AUTH_MODE.PRIVATE},                // 录制文件下载
+    // 直播记录：普通口令可看监听统计图；带秘钥令牌时后端才返回录像并可下载
+    {match: "fileRes", mode: API_AUTH_MODE.OPTIONAL_SECRET},
     {match: "room-recycle/", mode: API_AUTH_MODE.PRIVATE},           // 回收站管理
     {match: "action/", mode: API_AUTH_MODE.PRIVATE},                 // 其余动作默认私密
 ];
@@ -494,6 +349,8 @@ async function authFetch(url, options, authMode) {
     try {
         token = await ensurePublicToken(false);
     } catch (e) {
+        // 被拉黑：匿名请求也一样换不到令牌，直接中断，别把 401/403 噪音放大
+        if (e && e.blocked) throw e;
         // 普通令牌签发失败（服务端关闭了公开签发/网络异常）不阻断：匿名先试，403 再升级
         console.warn("[token] 普通令牌获取失败：", e && e.message ? e.message : e);
     }
@@ -506,6 +363,7 @@ async function authFetch(url, options, authMode) {
         try {
             token = await ensurePublicToken(true);
         } catch (e) {
+            if (e && e.blocked) throw e;
             token = null;
         }
         res = await exec(token);
@@ -533,8 +391,10 @@ async function publicFetch(url, options) {
     if (mode === API_AUTH_MODE.PUBLIC) {
         return fetch(url, options || {});
     }
-    // 可选秘钥接口不能先匿名试：同源 Cookie 可能让匿名请求拿到 200 + 脱敏数据，
-    // 这时按 403 升级的逻辑永远不会触发。直接走可选秘钥解析，验证过就带秘钥令牌。
+    // 可选秘钥接口不能先匿名试：匿名请求只能拿到脱敏数据（NORMAL 级就放行），
+// 这时按 403 升级的逻辑永远不会触发。直接走可选秘钥解析，验证过就带秘钥令牌。
+    // （同源 Cookie 会话已下线，匿名请求现在会直接 403，但这里仍然按需先带秘钥，
+    //   避免陌生人模板下多发一次"先脱敏再重取"的往返）
     if (mode === API_AUTH_MODE.OPTIONAL_SECRET) {
         return authFetch(url, options, mode);
     }
@@ -548,11 +408,15 @@ async function publicFetch(url, options) {
 // 无法带请求头的地址（<a>/<img>/<video>）用查询参数携带令牌：
 // 录制文件属私密接口，优先秘钥令牌；只拿到普通令牌时也带上，服务端会明确拒绝
 function withApiToken(url) {
-    const secret = readToken(TOKEN_KIND.SECRET);
-    const normal = readToken(TOKEN_KIND.NORMAL);
-    const token = (secret.token && secret.exp - Date.now() > API_TOKEN_MIN_LEFT)
-        ? secret.token
-        : (normal.token && normal.exp - Date.now() > API_TOKEN_MIN_LEFT ? normal.token : null);
+    // 文件 URL 要比接口请求留更多余量（长视频可能播很久），优先用 media 档阈值
+    const mediaMinLeft = typeof window.API_TOKEN_MEDIA_MIN_LEFT === "number"
+        ? window.API_TOKEN_MEDIA_MIN_LEFT
+        : 5 * 60 * 1000;
+    const pick = function (kind) {
+        const t = readToken(kind);
+        return (t.token && t.exp - Date.now() > mediaMinLeft) ? t.token : null;
+    };
+    const token = pick(TOKEN_KIND.SECRET) || pick(TOKEN_KIND.NORMAL);
     if (!token) return url;
     return url + (url.indexOf("?") > -1 ? "&" : "?") + "token=" + encodeURIComponent(token);
 }
@@ -602,6 +466,78 @@ function confirmDialog(message, opts) {
     return Promise.resolve(window.confirm(message));
 }
 
+/* ---------------- 来源 IP 被拉黑：全局横幅 + 一次性提示 ---------------- */
+
+let ipBlockedNoticeAt = 0;
+
+/**
+ * 页面顶部红色横幅：解释「为什么所有操作都失败」，并提供重试入口。
+ * 重复命中只更新文案，不重复创建节点。
+ */
+function showIpBlockedBanner(ip, message) {
+    try {
+        let el = document.getElementById("ipBlockedBanner");
+        if (!el) {
+            el = document.createElement("div");
+            el.id = "ipBlockedBanner";
+            el.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:99998;display:flex;align-items:center;gap:10px;" +
+                "background:#dc2626;color:#fff;font-size:13px;line-height:1.5;padding:8px 12px;" +
+                "box-shadow:0 2px 10px rgba(0,0,0,.2);";
+            el.innerHTML =
+                '<i class="fa fa-ban" style="flex:none;"></i>' +
+                '<span id="ipBlockedBannerText" style="flex:1;min-width:0;"></span>' +
+                '<button type="button" id="ipBlockedRetry" style="flex:none;background:rgba(255,255,255,.18);' +
+                'border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:6px;padding:2px 10px;font-size:12px;cursor:pointer;">重试</button>' +
+                '<button type="button" id="ipBlockedClose" style="flex:none;background:transparent;border:0;color:#fff;' +
+                'font-size:18px;line-height:1;cursor:pointer;">×</button>';
+            const retry = el.querySelector("#ipBlockedRetry");
+            retry.addEventListener("click", function () {
+                retry.disabled = true;
+                retry.textContent = "重试中…";
+                // 清掉「拉黑记忆」后整页重载，重新走一次签发
+                if (typeof window.clearIpBlocked === "function") window.clearIpBlocked();
+                window.location.reload();
+            });
+            el.querySelector("#ipBlockedClose").addEventListener("click", function () {
+                el.remove();
+                if (document.body.dataset.ipBannerPad) {
+                    document.body.style.paddingTop = "";
+                    delete document.body.dataset.ipBannerPad;
+                }
+            });
+            document.body.appendChild(el);
+            // 顶部横幅会盖住页面头部，补一段上边距；关闭时还原
+            if (!document.body.dataset.ipBannerPad) {
+                document.body.dataset.ipBannerPad = "1";
+                const current = parseFloat(window.getComputedStyle(document.body).paddingTop) || 0;
+                document.body.style.paddingTop = (current + 38) + "px";
+            }
+        }
+        const textEl = document.getElementById("ipBlockedBannerText");
+        if (textEl) {
+            textEl.textContent = message || ("当前 IP" + (ip ? "（" + ip + "）" : "") + " 已被限制获取令牌，页面上的操作都会失败。");
+        }
+    } catch (e) {
+        // 横幅只是提示，异常不影响请求流程
+    }
+}
+
+window.showIpBlockedBanner = showIpBlockedBanner;
+
+/**
+ * 被拉黑时统一提示：横幅常驻，弹窗 5 分钟最多一次，避免轮询把它刷成连环弹窗
+ */
+function notifyIpBlockedOnce(error) {
+    const ip = (error && error.ip) || "";
+    const brief = "当前 IP" + (ip ? "（" + ip + "）" : "") + " 已被限制获取令牌，页面上的操作都会失败。";
+    showIpBlockedBanner(ip, brief);
+    const now = Date.now();
+    if (now - ipBlockedNoticeAt < 5 * 60 * 1000) return;
+    ipBlockedNoticeAt = now;
+    notifyDialog(brief + " 解除方式：在服务端用 127.0.0.1 打开「令牌管理 → IP 黑名单」移除该规则，再点页面顶部的「重试」。",
+        {title: "访问受限", tone: "danger"});
+}
+
 //发起GET请求
 /**
  * @param {string} path 接口路径（如 "action/monitor"）
@@ -642,6 +578,11 @@ async function getRequest(path, params, timeoutMs, authMode) {
         console.log(path + "获取的数据:", mockData);
         return mockData;
     } catch (error) {
+        // 来源 IP 被拉黑属于不可恢复错误：横幅常驻 + 只提示一次，不进「请求失败」那段
+        if (error && error.blocked) {
+            notifyIpBlockedOnce(error);
+            throw error;
+        }
         // 用户在「操作验证」弹窗里点了 ✕/取消：明确告知本次操作没执行，不再发请求
         if (error && error.cancelled) {
             console.warn("[request] 已取消操作秘钥验证，本次请求未发送");
@@ -732,6 +673,11 @@ async function postRequest(path, params, timeoutMs, authMode) {
         console.log(path + "获取的数据:", mockData);
         return mockData;
     } catch (error) {
+        // 来源 IP 被拉黑属于不可恢复错误：横幅常驻 + 只提示一次，不进「请求失败」那段
+        if (error && error.blocked) {
+            notifyIpBlockedOnce(error);
+            throw error;
+        }
         // 用户在「操作验证」弹窗里点了 ✕/取消：明确告知本次操作没执行，不再发请求
         if (error && error.cancelled) {
             console.warn("[request] 已取消操作秘钥验证，本次请求未发送");

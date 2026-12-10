@@ -41,3 +41,21 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### 运行时状态 ###
+token-registry.json
+token-registry.json.tmp
+ip-blacklist.json
+ip-blacklist.json.tmp
+
+### 运行时产物与本地数据（不要提交） ###
+logs/
+out/
+data/
+cookie/
+room/
+*.lic
+*.bak
+.idea/
+common-libs/cp-deps.txt
+【星曦向荣】直播监听工具/

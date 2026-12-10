@@ -3,6 +3,9 @@ package cn.zhangheng.lmr.util;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import cn.zhangheng.common.cache.CacheWithOnceLoadHelper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
@@ -50,6 +53,8 @@ import java.util.stream.Stream;
  */
 public class AccessLogStore {
 
+    private static final Logger log = LoggerFactory.getLogger(AccessLogStore.class);
+
     private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     /** 活动文件超过 20MB 就切一份，防止单文件过大 */
@@ -58,6 +63,14 @@ public class AccessLogStore {
     private static final int MAX_HISTORY_DAYS = 90;
     /** 汇总缓存 5 秒，避免 30 秒轮询时重复全量扫描 */
     private static final long SUMMARY_CACHE_MS = 5_000L;
+    /** 单次汇总加载的超时：日志攒满 90 天 × 10MB 时，全量扫一遍要十几秒 */
+    private static final long SUMMARY_LOAD_TIMEOUT_MS = 30_000L;
+    /** 接口侧等待上限，要略大于加载超时，否则明明扫得完却先被接口判超时 */
+    private static final long SUMMARY_WAIT_TIMEOUT_MS = 35_000L;
+    /** 汇总失败后的冷却时间：别让某个损坏文件把 CPU 反复占满 */
+    private static final long SUMMARY_FAIL_COOL_DOWN_MS = 5_000L;
+    /** 汇总缓存的唯一 key（全量汇总只有一份） */
+    private static final String SUMMARY_KEY = "summary";
     /** 归档文件名里「前缀之后」的部分：.{yyyy-MM-dd} 或 -{yyyy-MM-dd}-N 这类，只认日期 + 可选序号 */
     private static final Pattern ARCHIVE_SUFFIX =
             Pattern.compile("^[.\\-_](\\d{4}-\\d{2}-\\d{2})(?:[.\\-_]\\d+)?$");
@@ -76,7 +89,13 @@ public class AccessLogStore {
     private BufferedWriter writer;
     private LocalDate writerDay;
     private long appendCount;
-    private volatile SummaryCache summaryCache;
+    /**
+     * 汇总统计缓存：缓存过期后的并发请求只触发一次全量扫描，其余请求等同一份结果。
+     * <p>
+     * 之前是 volatile + 时间戳 + synchronized 全锁，缓存过期那一刻所有请求都堵在锁上排队，
+     * 等第一个扫完 90 天日志才一起拿到结果；换成本类后大家共享同一次加载。
+     */
+    private final CacheWithOnceLoadHelper<String, Map<String, Object>> summaryHelper;
 
     public AccessLogStore(Path activePath) {
         this(activePath, new Path[0]);
@@ -88,6 +107,18 @@ public class AccessLogStore {
      *                    这样历史访问数据不会因为换目录而丢失；旧文件本身不动。
      */
     public AccessLogStore(Path activePath, Path... legacyPaths) {
+        // 必须建在下面的 importLegacy / rotateActive 之前：它们会调用 invalidate 让汇总失效
+        this.summaryHelper = CacheWithOnceLoadHelper.<String, Map<String, Object>>builder(k -> buildSummary())
+                .cacheExpireMs(SUMMARY_CACHE_MS)
+                .cacheMaxSize(1)
+                // 扫日志失败多半是文件被占用/坏了，重试意义不大，直接进冷却
+                .maxRetry(0)
+                .loadTimeoutMs(SUMMARY_LOAD_TIMEOUT_MS)
+                // 全量汇总只有一份，单线程加载足够；队列留 2 备用
+                .pool(1, 1, 2)
+                .holderMapMaxSize(4)
+                .failCoolDownMs(SUMMARY_FAIL_COOL_DOWN_MS)
+                .build();
         this.activePath = activePath;
         Path parent = activePath.getParent();
         this.dir = parent == null ? Paths.get(".") : parent;
@@ -112,6 +143,7 @@ public class AccessLogStore {
             synchronized (lock) {
                 closeWriterLocked();
             }
+            summaryHelper.shutdown();
         }, "access-log-shutdown"));
     }
 
@@ -131,7 +163,9 @@ public class AccessLogStore {
                 throw new UncheckedIOException("写入访问日志失败: " + activePath, e);
             }
             appendCount++;
-            summaryCache = null;
+            // 这里刻意不 invalidate：埋点每来一个访客就写一条，若每次写都让缓存失效，
+            // 正在进行的全量扫描会被 holder.reset() 打断并取消，报表反而拿到空结果。
+            // 汇总本身按 5 秒 TTL 刷新，访问统计晚几秒无感。
         }
     }
 
@@ -198,31 +232,46 @@ public class AccessLogStore {
 
     /**
      * 全量汇总：KPI、按天访问/UV、24 小时分布、浏览器/系统/设备/地区/IP Top。
-     * 统计基于所有未过期的 JSONL 文件，按 5 秒缓存复用。
+     * <p>
+     * 统计基于所有未过期的 JSONL 文件，按 5 秒缓存复用。缓存过期后的并发请求由
+     * {@link CacheWithOnceLoadHelper} 合并成一次扫描，不会各自排队重扫一遍；
+     * 扫描失败后的 5 秒内直接返回空结果，避免坏文件把 CPU 反复占满。
      */
     public Map<String, Object> summary() {
-        synchronized (lock) {
-            flushLocked();
-            SummaryCache cached = summaryCache;
-            if (cached != null && System.currentTimeMillis() - cached.time < SUMMARY_CACHE_MS) {
-                return cached.data;
-            }
-            SummaryBuilder builder = new SummaryBuilder();
-            List<Path> files = listFilesOldestFirst();
-            long modified = 0;
-            for (Path file : files) {
-                modified = Math.max(modified, lastModified(file));
-                try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
-                    lines.forEach(builder);
-                } catch (IOException ignored) {
-                    // 单个归档损坏不应拖垮整个可视化，跳过继续
-                }
-            }
-            Map<String, Object> data = builder.build(files, modified);
-            data.put("file", getLogFileLabel());
-            summaryCache = new SummaryCache(data, System.currentTimeMillis());
-            return data;
+        try {
+            return summaryHelper.get(SUMMARY_KEY, SUMMARY_WAIT_TIMEOUT_MS);
+        } catch (Exception e) {
+            log.warn("访问日志汇总失败，本次返回空结果：{}", e.getMessage());
+            return Collections.emptyMap();
         }
+    }
+
+    /**
+     * 汇总的实际加载：只在取文件快照时持锁，扫描全程不占锁。
+     * <p>
+     * 扫描才是大头（日志攒满时要把几十上百个文件逐行解析），如果还压在 synchronized 里，
+     * 这段时间所有 append 都会被堵住，埋点写入跟着一起卡。
+     */
+    private Map<String, Object> buildSummary() {
+        List<Path> files;
+        synchronized (lock) {
+            // 只在这一小段持锁：把缓冲刷盘，并拿到当前的文件快照
+            flushLocked();
+            files = listFilesOldestFirst();
+        }
+        SummaryBuilder builder = new SummaryBuilder();
+        long modified = 0;
+        for (Path file : files) {
+            modified = Math.max(modified, lastModified(file));
+            try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
+                lines.forEach(builder);
+            } catch (IOException ignored) {
+                // 单个归档损坏、或刚好被 rotate 改名，跳过继续，不拖垮整个可视化
+            }
+        }
+        Map<String, Object> data = builder.build(files, modified);
+        data.put("file", getLogFileLabel());
+        return data;
     }
 
     public boolean hasAnyFile() {
@@ -285,7 +334,7 @@ public class AccessLogStore {
                     continue;
                 }
                 Files.copy(legacy, target, StandardCopyOption.COPY_ATTRIBUTES);
-                summaryCache = null;
+                summaryHelper.invalidate(SUMMARY_KEY);
             } catch (Exception ignored) {
                 // 导入失败不影响新日志正常写入
             }
@@ -374,7 +423,7 @@ public class AccessLogStore {
             } catch (IOException atomicFailed) {
                 Files.move(activePath, target);
             }
-            summaryCache = null;
+            summaryHelper.invalidate(SUMMARY_KEY);
             cleanupLocked();
         } catch (IOException ignored) {
             // 切分失败时继续写活动文件，至少不丢日志
@@ -575,16 +624,6 @@ public class AccessLogStore {
 
         public Path getFile() {
             return file;
-        }
-    }
-
-    private static class SummaryCache {
-        private final Map<String, Object> data;
-        private final long time;
-
-        private SummaryCache(Map<String, Object> data, long time) {
-            this.data = data;
-            this.time = time;
         }
     }
 

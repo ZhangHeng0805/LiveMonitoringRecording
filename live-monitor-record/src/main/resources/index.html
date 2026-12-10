@@ -2346,18 +2346,21 @@
 
     <link rel="stylesheet" href="css/codemirror.css">
     <script src="js/mainURL.js"></script>
-    <script src="js/ui.js?v=3.7.5"></script>
-    <script src="js/util.js?v=3.7.32"></script>
-    <script src="js/index.js?v=3.7.31"></script>
+    <script src="js/ui.js?v=3.7.35"></script>
+    <script src="js/auth.js?v=3.7.41"></script>
+<script src="js/util.js?v=3.7.42"></script>
+    <script src="js/index.js?v=3.7.32"></script>
     <script src="js/RoomAction.js?v=3.7.32"></script>
     <script src="js/DouYinModel.js"></script>
     <script src="js/BiliBiliModel.js?v=3.7.28"></script>
-    <script src="js/FileResourceSelect.js?v=3.7.30"></script>
-    <script src="js/client-info.js"></script>
+    <script src="js/FileResourceSelect.js?v=3.7.35"></script>
+    <script src="js/client-info.js?v=3.7.44"></script>
     <script src="js/RoomRecycle.js?v=3.7.5"></script>
     <!-- 带版本参数，避免浏览器缓存旧脚本导致组件面板/徽标不更新 -->
     <script src="js/BrowserPanel.js?v=3.7.24"></script>
     <script src="js/CpolarPanel.js?v=3.7.26"></script>
+    <script src="js/NetSpeedPanel.js?v=3.7.36"></script>
+    <script src="js/TokenAdminPanel.js?v=3.7.39"></script>
     <script src="js/codemirror/codemirror.js"></script>
     <script src="js/codemirror/mode/properties/properties.js"></script>
     <script src="js/codemirror/addon/selection/active-line.js"></script>
@@ -2492,6 +2495,13 @@
                 <span>Playwright 浏览器</span>
                 <span class="lml-component-badge" id="browser-component-badge">读取中…</span>
             </button>
+            <button type="button" class="lml-component-btn" id="netspeed-panel-btn"
+                    title="在本机多连接下载公网镜像数据，按实测带宽推荐录制画质"
+                    onclick="netSpeedPanel()">
+                <i class="fa fa-tachometer"></i>
+                <span>带宽测速</span>
+                <span class="lml-component-badge" id="netspeed-component-badge">读取中…</span>
+            </button>
             <button type="button" class="lml-component-btn" id="cpolar-panel-btn"
                     title="查看 cpolar 内网穿透状态、公网地址与 Git 同步情况，支持启动/停止"
                     onclick="cpolarPanel()">
@@ -2555,7 +2565,8 @@
         "操作日志": "operation-log.html?root=" + encodeURIComponent(MainUrl),
         "设备监控": "device-monitor.html?root=" + encodeURIComponent(MainUrl),
         "直播历史数据": "history.html?root=" + encodeURIComponent(MainUrl),
-    }) + `<a href="javascript:void(0)" onclick="systemConfig();return false;" title="编辑 xxxr.setting 系统配置文件"><i class="fa fa-cog"></i>系统配置</a>`;
+    }) + `<a href="javascript:void(0)" onclick="systemConfig();return false;" title="编辑 xxxr.setting 系统配置文件"><i class="fa fa-cog"></i>系统配置</a>
+    <a href="javascript:void(0)" onclick="tokenAdminPanel();return false;" title="查看令牌版本与 jti，吊销全部或单个令牌"><i class="fa fa-key"></i>令牌管理</a>`;
     // 页面加载完成后初始化
     document.addEventListener("DOMContentLoaded", function () {
         // 初始化显示刷新间隔
@@ -2576,7 +2587,6 @@
         // 首次进入先展示骨架屏
         renderSkeleton("living-rooms-container");
         renderSkeleton("not-living-rooms-container");
-        refreshClient();
         // 首次加载数据（强制绕过服务端 10 秒缓存，避免打开页面先看到旧快照）
         fetchData(true);
         // 设置定时刷新
@@ -2690,10 +2700,28 @@
         // 清除已有定时器
         if (refreshTimer) {
             clearInterval(refreshTimer);
+            refreshTimer = null;
+        }
+        // 页面在后台时不轮询，回到前台由 visibilitychange 立刻补一次
+        if (document.hidden) {
+            return;
         }
         // 设置新定时器
         refreshTimer = setInterval(fetchData, REFRESH_INTERVAL * 1000);
     }
+
+    // 后台标签页暂停轮询：切走时清定时器，切回来立即拉一次并恢复轮询
+    document.addEventListener("visibilitychange", function () {
+        if (document.hidden) {
+            if (refreshTimer) {
+                clearInterval(refreshTimer);
+                refreshTimer = null;
+            }
+            return;
+        }
+        startRefreshTimer();
+        fetchData(true);
+    });
 
     let sessionExpiredShown = false;
 
@@ -2823,7 +2851,7 @@
         }
     }
 
-    // 上一次渲染的数据指纹：数据没变化时只更新时间，不重建整个列表（避免每 30 秒闪一次）
+    // 上一次渲染的结构指纹：结构没变时只做局部更新，不重建整个列表（避免每 30 秒闪一次）
     let lastRoomsSignature = "";
 
     // 更新界面
@@ -2834,16 +2862,7 @@
         document.getElementById("update-time").textContent = data.time || "";
         document.getElementById("footer-update-time").textContent = data.time || "";
 
-        const signature = JSON.stringify(list);
-        if (signature === lastRoomsSignature) {
-            return;
-        }
-        lastRoomsSignature = signature;
-
-        // 供事件委托按 key 反查房间对象
-        cacheRooms(list);
-
-        // 统计数据
+        // 统计数据每轮都刷新，不受“是否重建列表”影响
         const totalRooms = list.length;
         const livingRooms = list.filter(
             (item) => item["room-status"] === "LIVING"
@@ -2853,7 +2872,6 @@
             (item) => item.recorder !== undefined && item.recorder.isRecord
         ).length;
 
-        // 更新统计数字
         updateCounter("total-rooms", totalRooms);
         updateCounter("living-rooms", livingRooms);
         updateCounter("recording-rooms", recordingRooms);
@@ -2863,6 +2881,25 @@
         document.getElementById(
             "not-living-count"
         ).textContent = `${notLivingRooms} 个房间`;
+
+        // 供事件委托按 key 反查房间对象（始终缓存最新对象）
+        cacheRooms(list);
+
+        // 结构指纹只包含直播状态、标题、清晰度等字段；在线人数、录制进度不参与，
+        // 否则录制中每轮都会判定“有变化”并整表重建。
+        const signature = typeof buildRoomsSignature === "function"
+            ? buildRoomsSignature(list)
+            : JSON.stringify(list);
+        if (signature === lastRoomsSignature) {
+            if (typeof patchRoomCards === "function") {
+                patchRoomCards(list);
+            }
+            if (typeof applyRoomFilter === "function") {
+                applyRoomFilter();
+            }
+            return;
+        }
+        lastRoomsSignature = signature;
 
         // 更新直播中房间列表
         const livingContainer = document.getElementById("living-rooms-container");
@@ -3001,21 +3038,32 @@
             badge.className = "lml-component-badge" + (cls ? " " + cls : "");
         }
 
-        async function queryComponent(path) {
+        async function queryComponent(path, mode) {
             var controller = new AbortController();
             var timer = setTimeout(function () {
                 controller.abort();
             }, 5000);
             try {
+                var needSecret = mode === "private";
                 var token = null;
                 try {
-                    token = (typeof isTokenValid === "function" && isTokenValid(TOKEN_KIND.NORMAL))
-                        ? readToken(TOKEN_KIND.NORMAL).token : null;
-                    if (!token && typeof ensurePublicToken === "function") {
-                        token = await ensurePublicToken(false);
+                    // 私密接口只认秘钥令牌：这里不弹「操作验证」，没有就显示「需秘钥」，
+                    // 用户点开组件面板时再走正常鉴权流程
+                    if (needSecret) {
+                        token = (typeof isTokenValid === "function" && isTokenValid(TOKEN_KIND.SECRET))
+                            ? readToken(TOKEN_KIND.SECRET).token : null;
+                    } else {
+                        token = (typeof isTokenValid === "function" && isTokenValid(TOKEN_KIND.NORMAL))
+                            ? readToken(TOKEN_KIND.NORMAL).token : null;
+                        if (!token && typeof ensurePublicToken === "function") {
+                            token = await ensurePublicToken(false);
+                        }
                     }
                 } catch (e) {
                     token = null;
+                }
+                if (needSecret && !token) {
+                    throw new Error("NO_SECRET_TOKEN");
                 }
                 var base = (typeof MainUrl !== "undefined" && MainUrl) ? MainUrl : (window.MainUrl || "");
                 var res = await fetch(base + path, {
@@ -3030,14 +3078,18 @@
             }
         }
 
-        async function refreshComponentBadge(id, path, decide) {
+        async function refreshComponentBadge(id, path, decide, mode) {
             if (!document.getElementById(id)) return;
             setComponentBadge(id, "读取中…", "");
             try {
-                var result = decide(await queryComponent(path));
+                var result = decide(await queryComponent(path, mode));
                 setComponentBadge(id, result[0], result[1]);
             } catch (e) {
-                setComponentBadge(id, "未知", "");
+                if (e && /NO_SECRET_TOKEN/.test(String(e.message))) {
+                    setComponentBadge(id, "需秘钥", "is-off");
+                } else {
+                    setComponentBadge(id, "未知", "");
+                }
             }
         }
 
@@ -3057,13 +3109,27 @@
                     if (!d.configured) return ["未配置", "is-off"];
                     return d.running ? ["运行中", "is-ok"] : ["已关闭", "is-off"];
                 }
+            },
+            {
+                id: "netspeed-component-badge",
+                path: "info/speedTest",
+                auth: "private",
+                decide: function (d) {
+                    if (!d || !d.tested) return ["未测速", "is-off"];
+                    var mbps = Number(d.mbps || 0);
+                    var label = d.recommendation === "HIGH" ? "最高"
+                        : (d.recommendation === "MIDDLE" ? "中等" : "最低");
+                    // 颜色跟推荐走：多路并发会把高带宽摊薄，只看 Mbps 会误显绿色
+                    return [mbps.toFixed(1) + "M · 建议" + label,
+                        d.recommendation === "LOW" ? "is-off" : "is-ok"];
+                }
             }
         ];
 
         function refreshAll(onlyId) {
             components.forEach(function (c) {
                 if (!onlyId || onlyId === c.id) {
-                    refreshComponentBadge(c.id, c.path, c.decide);
+                    refreshComponentBadge(c.id, c.path, c.decide, c.auth);
                 }
             });
         }
@@ -3074,6 +3140,9 @@
         window.refreshCpolarComponentBadge = function () {
             refreshAll("cpolar-component-badge");
         };
+        window.refreshNetSpeedComponentBadge = function () {
+            refreshAll("netspeed-component-badge");
+        };
 
         if (document.readyState === "loading") {
             document.addEventListener("DOMContentLoaded", function () {
@@ -3082,9 +3151,30 @@
         } else {
             refreshAll();
         }
-        setInterval(function () {
+        var badgeTimer = null;
+        function startBadgeTimer() {
+            if (badgeTimer) {
+                clearInterval(badgeTimer);
+                badgeTimer = null;
+            }
+            if (document.hidden) return;
+            badgeTimer = setInterval(function () {
+                refreshAll();
+            }, 30000);
+        }
+        // 页面在后台时不查询组件状态，回到前台先补一次再恢复轮询
+        document.addEventListener("visibilitychange", function () {
+            if (document.hidden) {
+                if (badgeTimer) {
+                    clearInterval(badgeTimer);
+                    badgeTimer = null;
+                }
+                return;
+            }
             refreshAll();
-        }, 30000);
+            startBadgeTimer();
+        });
+        startBadgeTimer();
     })();
 </script>
 </body>
