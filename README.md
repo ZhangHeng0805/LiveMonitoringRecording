@@ -388,8 +388,17 @@ pause
 
 #### 作品解析与接口抓取用哪份 Cookie
 
-- **作品解析页**（`DouYinVideoParse`）**只用游客 Cookie**：从 `DouYinAPITools.guestCookie()` 取一份进程级游客 Cookie（30 分钟内复用），请求头和浏览器上下文用同一份，既不占用账号，也不会干扰正在跑弹幕的直播间。
+- **作品解析页**（`DouYinVideoParse`）**只用游客 Cookie**：从 `DouYinAPITools.guestCookie(header)` 取一份游客 Cookie（30 分钟内复用），取的是**签名页那张脸**签发的那份，请求头和浏览器上下文用同一份，既不占用账号，也不会干扰正在跑弹幕的直播间。
 - **直播间接口抓取**（`DouYinAPITools`）默认用游客 Cookie（首页现场取），只有游客态被拦（空 body / 验证页 / 正文里没有房间数据）才临时改用登录 Cookie 重试一次；登录态重试全局限速 5 秒一次，避免多个房间同时被拦时一起拿同一个账号去打接口，反倒把账号送进风控。
+
+#### 浏览器身份统一（UA / Client Hints / 视口）
+
+Cookie 里的 `ttwid`、`msToken`、`s_v_web_id` 这些设备 token 是**签发时就和浏览器身份绑定的**：UA 大跳变（比如浏览器里是 Chrome 131，接口请求却换成 Chrome 146）会让抖音重新签 token 甚至直接弹验证码。为了让整条链路的身份是同一份，代码里用 `BrowserHeader` / `BrowserHeaderStore` 收口：
+
+- **一份身份包含什么**：UA、`sec-ch-ua`（含主版本以及 Chrome/Edge 品牌）、`sec-ch-ua-platform`、`sec-ch-ua-mobile`、`Accept-Language`、视口、locale、时区。全部由 UA 推导，**同一个 UA 永远得到同一份结果**（含视口，避免分辨率在指纹里来回跳；macOS 的 UA 不会配到 Windows 笔记本分辨率）。
+- **按 key 固定一张脸**：`BrowserHeaderStore.getOrCreate(key)` 以房间/上下文 key 为粒度取身份，落盘在 `cookie/browser-headers.json`，重启程序不会换脸；`DouYin-ws-123`、`DouYin-data-123` 这类 key 会继承平台级（`DouYin`）身份，游客 key（`GuestDouYin-*`）不继承，各自一张脸——这正好和「游客用满 N 次换脸」配套：换脸时 UA、Client Hints、视口和游客 Cookie 一起换。
+- **链路怎么共用**：上下文由 `header.applyTo(options)` 一次性设 UA/视口/locale/时区/Client Hints；接口抓取用 `header.requestHeaders()` 整批写进请求头（Cookie 单独注入）；弹幕 ws 直连的 UA 取自上下文那份（`browser.getContent().getUserAgent()`）；登录流程（`LoginFlow`）也取平台级身份，登录签发的 Cookie 和之后直播间上下文的 UA 属于同一套指纹。
+- **不再中途轮换 UA**：以前接口链路每 50~100 次请求会重新 `UserAgentUtil.get()` 换一个 UA 而 Cookie 不换，现在 `refresh()` 只重取 Cookie、不动身份（快手接口同样改为固定身份）。
 
 ### 仅抓取抖音弹幕
 

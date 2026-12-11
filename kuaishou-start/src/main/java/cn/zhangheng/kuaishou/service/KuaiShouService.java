@@ -7,6 +7,8 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.browser.cookie.CookieJar;
 import cn.zhangheng.browser.cookie.CookiePlatform;
+import cn.zhangheng.browser.header.BrowserHeader;
+import cn.zhangheng.browser.header.BrowserHeaderStore;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
@@ -16,7 +18,6 @@ import cn.zhangheng.kuaishou.util.InitialStateExtractor;
 import cn.zhangheng.record.util.HttpHeaderUtil;
 import com.zhangheng.util.ThrowableUtil;
 import cn.zhangheng.common.util.TimeSleepUtil;
-import cn.zhangheng.common.util.UserAgentUtil;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 
@@ -58,7 +59,8 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
     private static volatile long frequentCooldownUntil = 0L;
     private static volatile String lastRiskReason = "";
 
-    private static final UserAgentUtil ua = UserAgentUtil.create(true);
+    /** 平台级固定身份：快手 Cookie（含 did/ttwid 类设备标记）与 UA 必须是一套，刷新时不再轮换 */
+    private final BrowserHeader header = BrowserHeaderStore.platformHeader("KuaiShou");
     private final HttpHeaderUtil headerUtil;
     private final KuaiShouSubtitleService subtitleService;
 
@@ -72,10 +74,18 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
     protected KuaiShouService(KuaiShouRoom room) {
         super(room);
         this.headerUtil = new HttpHeaderUtil(room.getPlatform().getMainUrl());
-        headerUtil.setUserAgent(ua.get());
-        headerUtil.setSecHeader();
+        applyHeader();
         applyCookie();
         this.subtitleService = new KuaiShouSubtitleService(this, room);
+    }
+
+    /**
+     * 把平台身份（UA + Client Hints + Accept/Accept-Language）整批写进请求头。
+     * 身份只在进程生命周期内固定一份，避免「Cookie 不换而 UA 每 10 次换一次」造成风控。
+     */
+    private void applyHeader() {
+        headerUtil.getHeaders().putAll(header.requestHeaders());
+        headerUtil.setUserAgent(header.getUserAgent());
     }
 
     public KuaiShouRoom getRoom() {
@@ -138,8 +148,7 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
             throw new RuntimeException(e);
         } finally {
             if (refreshCounter.get() % 10 == 0) {
-                headerUtil.setUserAgent(ua.get());
-                headerUtil.setSecHeader();
+                applyHeader();
                 applyCookie();
             }
         }

@@ -1,5 +1,6 @@
 package cn.zhangheng.browser.bean;
 
+import cn.zhangheng.browser.header.BrowserHeader;
 import cn.zhangheng.browser.util.BrowserUtil;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.common.jmx.JmxOperation;
@@ -22,9 +23,12 @@ import java.util.function.Consumer;
  */
 public class BrowserContent {
     private final BrowserContext context;
+    /**
+     * 这个上下文完整的浏览器身份（UA + Client Hints + 视口）。
+     * 接口请求、ws 直连都必须取这里的值，不能各自再随机一个 UA，否则 Cookie 里的 ttwid 会和请求头打架。
+     */
     @Getter
-    @JmxAttribute(desc = "浏览器实例UA")
-    private final String userAgent;
+    private final BrowserHeader header;
     @Getter
     @JmxAttribute(desc = "线程名")
     private String threadName;
@@ -67,9 +71,9 @@ public class BrowserContent {
         this.cookieFromJar = fromJar;
     }
 
-    public BrowserContent(BrowserContext context, String userAgent) {
+    public BrowserContent(BrowserContext context, BrowserHeader header) {
         this.context = context;
-        this.userAgent = userAgent;
+        this.header = header == null ? BrowserHeader.random() : header;
 
         // 监听：新页面创建
         handler = page -> {
@@ -86,6 +90,11 @@ public class BrowserContent {
 
     public void off() {
         context.offPage(handler);
+    }
+
+    @JmxAttribute(desc = "浏览器实例UA")
+    public String getUserAgent() {
+        return header.getUserAgent();
     }
 
     // --- 提供外部获取方法 ---

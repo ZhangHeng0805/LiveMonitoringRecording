@@ -7,7 +7,8 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.browser.cookie.CookieJar;
 import cn.zhangheng.browser.cookie.CookiePlatform;
-import cn.zhangheng.common.util.UserAgentUtil;
+import cn.zhangheng.browser.header.BrowserHeader;
+import cn.zhangheng.browser.header.BrowserHeaderStore;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import cn.zhangheng.record.util.HttpHeaderUtil;
@@ -32,8 +33,13 @@ import java.util.concurrent.atomic.AtomicLong;
 public class DouYinAPITools {
     private String cookie;
     private final HttpHeaderUtil headerUtil;
+    /**
+     * 这一条链路自己的浏览器身份：UA、sec-ch-ua、Accept-Language 都从它来。
+     * 实例创建后不再换 UA —— 原来每 50~100 次请求 refresh() 会换一次 UA，
+     * 而 Cookie（含 ttwid）不换，等于自己制造「指纹与 token 不匹配」。
+     */
+    private final BrowserHeader header;
     private final AtomicInteger count = new AtomicInteger(0);
-    private static final UserAgentUtil userAgentUtil = UserAgentUtil.create(true);
     /**
      * 登录 Cookie 只做兜底：全局限制重试频率，避免几十个房间同时被拦时
      * 一起拿同一个账号的登录态去打接口，反倒把账号送进风控。
@@ -41,35 +47,58 @@ public class DouYinAPITools {
     private static final AtomicLong LAST_POOL_AT = new AtomicLong(0);
     private static final long POOL_MIN_INTERVAL_MS = 5_000L;
     /**
-     * 进程级游客 Cookie。作品解析这类「只读、不需要身份」的请求共用这一份，
-     * 既不用每篇作品重新访问一次首页，也不会动用任何登录账号。
+     * 进程级游客 Cookie：按 UA 分开缓存。游客 Cookie 里的 ttwid 和签发它的 UA 是一套指纹，
+     * 换个 UA 就得重新取一份，不能拿 A 脸的 Cookie 配 B 脸的请求头。
      */
-    private static volatile String GUEST_COOKIE;
-    private static volatile long GUEST_COOKIE_AT = 0L;
+    private static final Map<String, GuestCookie> GUEST_COOKIES = new java.util.concurrent.ConcurrentHashMap<>();
     private static final long GUEST_COOKIE_TTL_MS = 30 * 60_000L;
     private int refreshCount;
 
-    /**
-     * 取一份游客 Cookie（30 分钟内复用）。给作品解析等不需要登录态的页面/接口用。
-     */
-    public static String guestCookie() {
-        String cached = GUEST_COOKIE;
-        if (StrUtil.isNotBlank(cached) && System.currentTimeMillis() - GUEST_COOKIE_AT < GUEST_COOKIE_TTL_MS) {
-            return cached;
+    private static final class GuestCookie {
+        private final String cookie;
+        private final long at;
+
+        private GuestCookie(String cookie) {
+            this.cookie = cookie;
+            this.at = System.currentTimeMillis();
         }
-        return refreshGuestCookie();
+
+        private boolean expired() {
+            return System.currentTimeMillis() - at >= GUEST_COOKIE_TTL_MS;
+        }
     }
 
-    private static synchronized String refreshGuestCookie() {
-        String cached = GUEST_COOKIE;
-        if (StrUtil.isNotBlank(cached) && System.currentTimeMillis() - GUEST_COOKIE_AT < GUEST_COOKIE_TTL_MS) {
-            return cached;
+    /**
+     * 取一份游客 Cookie（同一个 UA 30 分钟内复用）。
+     */
+    public static String guestCookie() {
+        return guestCookie(null);
+    }
+
+    /**
+     * 取与指定身份配套的游客 Cookie：页面用哪张脸，就去那张脸下签发的游客 Cookie。
+     * 传 null 时使用进程级默认身份。
+     */
+    public static String guestCookie(BrowserHeader header) {
+        BrowserHeader target = header == null ? BrowserHeaderStore.platformHeader(CookiePlatform.DouYin.getFilePrefix()) : header;
+        String key = target.getUserAgent();
+        GuestCookie cached = GUEST_COOKIES.get(key);
+        if (cached != null && !cached.expired()) {
+            return cached.cookie;
         }
-        DouYinAPITools guest = new DouYinAPITools(Room.Platform.DouYin.getMainUrl());
+        return refreshGuestCookie(target);
+    }
+
+    private static synchronized String refreshGuestCookie(BrowserHeader header) {
+        String key = header.getUserAgent();
+        GuestCookie cached = GUEST_COOKIES.get(key);
+        if (cached != null && !cached.expired()) {
+            return cached.cookie;
+        }
+        DouYinAPITools guest = new DouYinAPITools(Room.Platform.DouYin.getMainUrl(), header);
         String cookie = guest.cookie;
         if (StrUtil.isNotBlank(cookie)) {
-            GUEST_COOKIE = cookie;
-            GUEST_COOKIE_AT = System.currentTimeMillis();
+            GUEST_COOKIES.put(key, new GuestCookie(cookie));
         }
         return cookie;
     }
@@ -79,8 +108,19 @@ public class DouYinAPITools {
     }
 
     public DouYinAPITools(String domain) {
+        this(domain, BrowserHeaderStore.platformHeader(CookiePlatform.DouYin.getFilePrefix()));
+    }
+
+    public DouYinAPITools(String domain, BrowserHeader header) {
+        this.header = header == null ? BrowserHeader.random() : header;
         this.headerUtil = new HttpHeaderUtil(domain);
+        applyHeader();
         refresh();
+    }
+
+    /** 把统一身份写进请求头：UA、Client Hints、语言一次性对齐 */
+    private void applyHeader() {
+        headerUtil.getHeaders().putAll(this.header.requestHeaders());
     }
 
     public String fetchCookie() {
@@ -177,8 +217,8 @@ public class DouYinAPITools {
 
     private void refresh() {
         refreshCount = RandomUtil.randomInt(50, 100);
-        headerUtil.setUserAgent(userAgentUtil.get());
-        headerUtil.setSecHeader();
+        // 只在构造时定一次身份；后续 refresh 只换 Cookie，UA 与 Client Hints 保持不变
+        applyHeader();
         String fetchCookie = fetchCookie();
         if (fetchCookie != null) {
             cookie = fetchCookie;

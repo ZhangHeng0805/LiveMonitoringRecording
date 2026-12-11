@@ -11,6 +11,8 @@ import cn.zhangheng.common.cron.CronTask;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.common.jmx.JmxOperation;
 import cn.zhangheng.common.jmx.JmxRegisterUtil;
+import cn.zhangheng.browser.header.BrowserHeader;
+import cn.zhangheng.browser.header.BrowserHeaderStore;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.Playwright;
@@ -362,22 +364,18 @@ public class PlaywrightBrowserFactory {
                         cacheRemove(key);
                     }
 
-                    UserAgentUtil uaUtil = userAgentUtil;
-                    if (uaUtil == null) {
-                        throw new IllegalStateException("浏览器正在关闭或重建，请稍后重试");
-                    }
-                    String userAgent = uaUtil.get();
-                    Browser.NewContextOptions options = new Browser.NewContextOptions()
-                            .setUserAgent(userAgent)
-                            .setLocale("zh-CN")
-                            .setTimezoneId("Asia/Shanghai");
+                    Browser.NewContextOptions options = new Browser.NewContextOptions();
+                    // 身份（UA + Client Hints + 视口）按 key 固定：同一个上下文/账号永远同一张脸，
+                    // 重建上下文也不换，避免 Cookie 里的 ttwid 与新 UA 不匹配
+                    BrowserHeader header = BrowserHeaderStore.getOrCreate(key);
+                    header.applyTo(options);
 
                     BrowserContext context;
                     synchronized (CONTEXT_LOCK) {
                         context = currentBrowser.newContext(options);
                     }
 
-                    BrowserContent content = new BrowserContent(context, userAgent);
+                    BrowserContent content = new BrowserContent(context, header);
                     // 新上下文一律从平台主 Cookie 池派生登录态：
                     // 同一个账号的 Cookie 在所有直播间之间复用，页面轮换出的新值会回写池里
                     CookieJar.applyTo(content, CookiePlatform.ofKey(key), null);

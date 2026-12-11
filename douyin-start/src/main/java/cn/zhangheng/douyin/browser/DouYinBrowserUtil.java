@@ -6,6 +6,7 @@ import cn.zhangheng.browser.cookie.CookieJar;
 import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.factory.MyBrowser;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
+import cn.zhangheng.browser.header.BrowserHeader;
 import cn.zhangheng.browser.util.BrowserUtil;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import cn.zhangheng.record.WebSocketModel;
@@ -21,7 +22,6 @@ import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import static cn.zhangheng.common.util.UserAgentUtil.PC_VIEWPORTS;
 import static cn.zhangheng.douyin.browser.DouYinBrowserUtil.TARGET_REQUEST_PREFIX;
 
 /**
@@ -508,14 +508,12 @@ public class DouYinBrowserUtil {
     }
 
     /**
-     * 一键构建抖音PC网页Context配置：随机UA + 随机分辨率 + zh-CN + Asia/Shanghai
+     * 一键构建抖音PC网页Context配置：UA、分辨率、语言、时区、Client Hints 全部由 {@link BrowserHeader} 推导，
+     * 同一个 UA 永远得到同一套身份，不会出现「UA 变了但 sec-ch-ua 还是旧版本」这种自相矛盾的指纹。
      */
     public static Browser.NewContextOptions buildDouyinPcContextOptions(String ua) {
-        int[] vp = PC_VIEWPORTS[new Random().nextInt(PC_VIEWPORTS.length)];
-        return new Browser.NewContextOptions()
-                .setUserAgent(ua)
-                .setViewportSize(vp[0], vp[1])
-                .setLocale("zh-CN")
-                .setTimezoneId("Asia/Shanghai");
+        Browser.NewContextOptions options = new Browser.NewContextOptions();
+        BrowserHeader.of(ua).applyTo(options);
+        return options;
     }
 }

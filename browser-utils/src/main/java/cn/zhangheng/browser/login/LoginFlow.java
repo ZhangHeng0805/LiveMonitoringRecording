@@ -3,8 +3,9 @@ package cn.zhangheng.browser.login;
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.browser.cookie.CookieJar;
 import cn.zhangheng.browser.cookie.CookiePlatform;
+import cn.zhangheng.browser.header.BrowserHeader;
+import cn.zhangheng.browser.header.BrowserHeaderStore;
 import cn.zhangheng.browser.util.BrowserUtil;
-import cn.zhangheng.common.util.UserAgentUtil;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.Page;
@@ -52,8 +53,14 @@ public final class LoginFlow {
         try (Playwright playwright = Playwright.create();
              Browser browser = playwright.chromium().launch(BrowserUtil.getLaunchOptions(false))) {
 
-            String userAgent = UserAgentUtil.getRandomPc();
-            BrowserContext context = browser.newContext(site.contextOptions(userAgent));
+            // 登录用「平台级固定身份」：同一个平台每次登录沿用同一张脸，
+            // 这样登录签发的 ttwid/msToken 和之后直播间上下文的 UA 属于同一套指纹
+            BrowserHeader header = BrowserHeaderStore.getOrCreate(BrowserHeaderStore.platformKey(platform.getFilePrefix()));
+            Browser.NewContextOptions options = site.contextOptions(header.getUserAgent());
+            // 各平台只声明自己关心的项（视口/语言等），Client Hints 与 UA 统一由 header 收口，
+            // 避免登录页看到的 UA 和 sec-ch-ua 版本对不上
+            header.applyTo(options);
+            BrowserContext context = browser.newContext(options);
             Page page = context.newPage();
             String initScript = site.initScript();
             if (StrUtil.isNotBlank(initScript)) {

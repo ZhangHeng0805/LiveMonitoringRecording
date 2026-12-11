@@ -323,7 +323,8 @@ public class DouYinVideoParse {
      */
     private static synchronized void applyDouyinCookie(MyBrowser myBrowser) {
         try {
-            String guest = DouYinAPITools.guestCookie();
+            // 页面用哪张脸，就取那张脸下签发的游客 Cookie：ttwid 与 UA 必须是一套指纹
+            String guest = DouYinAPITools.guestCookie(myBrowser.getContent().getHeader());
             if (StrUtil.isBlank(guest)) {
                 log.debug("未取到游客 Cookie，作品解析以匿名浏览器进行，可能被风控");
                 return;

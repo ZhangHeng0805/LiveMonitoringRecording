@@ -2,6 +2,7 @@ package cn.zhangheng.browser;
 
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.browser.bean.BrowserContent;
+import cn.zhangheng.browser.header.BrowserHeader;
 import cn.zhangheng.browser.util.MyThreadLocal;
 import cn.zhangheng.browser.util.AutoClearContextThread;
 import cn.zhangheng.browser.util.AutoClearContextThreadListener;
@@ -229,20 +230,12 @@ public class PlaywrightBrowser implements AutoCloseable {
                 }
             }
             // 创建新 Context 并覆盖 ThreadLocal
-            String userAgent = userAgentUtil.get();
-            Browser.NewContextOptions options = new Browser.NewContextOptions()
-                    .setUserAgent(userAgent)
-//                    .setViewportSize(1920, 1080) // 模拟PC端分辨率
-//                    .setJavaScriptEnabled(true)
-//                    .setIgnoreHTTPSErrors(true)
-                    // 禁用录像/截图缓存
-//                    .setRecordVideoDir(null)
-//                    .setRecordHarPath(null)
-                    // 限制缓存大小
-//                    .setExtraHTTPHeaders(MapUtil.of("Cache-Control", "no-cache"))
-                    ;
+            // 线程级上下文没有房间 key，按「一张脸」生成后整条链路共用（UA + Client Hints + 视口一致）
+            BrowserHeader header = BrowserHeader.random();
+            Browser.NewContextOptions options = new Browser.NewContextOptions();
+            header.applyTo(options);
             browserContext = browser.newContext(options);
-            BrowserContent content = new BrowserContent(browserContext,userAgent);
+            BrowserContent content = new BrowserContent(browserContext, header);
             contents.set(content);
             log.debug("{}-创建新的browserContext", Thread.currentThread().getName());
         }
