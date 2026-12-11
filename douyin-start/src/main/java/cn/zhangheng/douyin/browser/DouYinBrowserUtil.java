@@ -74,35 +74,55 @@ public class DouYinBrowserUtil {
     }
 
     /**
-     * 弹幕直连用的登录态上下文 key：按账号分，同账号所有房间共用一个（由单账号闸门保证同一时刻只有一个在用）。
+     * 弹幕直连用的账号态上下文 key：按账号分，同账号所有房间共用一个。
+     * 账号由 {@link DouYinAccountPool} 租给唯一一个直播间，所以这个上下文同一时刻只会有一个房间在打开。
      */
     public static String loginWsKey(DouYinRoom room) {
-        String cookie = room == null ? null : room.getCookie();
-        String account = CookiePlatform.DouYin.accountId(cookie);
+        if (room == null) {
+            return "DouYin-ws-default";
+        }
+        String account = room.getAccountId();
+        if (StrUtil.isBlank(account)) {
+            account = CookiePlatform.DouYin.accountId(room.getLeasedCookie());
+        }
         return "DouYin-ws-" + (StrUtil.isNotBlank(account) ? account : "default");
     }
 
     /**
-     * 注入房间 Cookie。
+     * 账号页兜底抓流用的上下文 key：和弹幕 ws 的上下文分开，
+     * 避免一次兜底导航和正在进行的 ws 捕获抢同一个页面。
+     */
+    public static String accountDataKey(DouYinRoom room) {
+        return loginWsKey(room).replace("DouYin-ws-", "DouYin-data-");
+    }
+
+    /**
+     * 注入 Cookie。
      * <p>
      * 老逻辑是「上下文有 Cookie 就直接 return」，导致一份 Cookie 被钉死在一个直播间上下文里，
      * 页面轮换出的新 ttwid/msToken 永远出不去，换直播间就失效。现在统一走 {@link CookieJar}：
-     * 房间配了 Cookie 用房间的，没配就从平台主 Cookie 池派生（工厂建上下文时已注入，这里做二次兜底），
-     * 且允许在 Cookie 过期后用池里的新版本覆盖。
+     * 传了 Cookie 就注这份（账号租约里的 Cookie 优先，回写时按池合并），
+     * 传 null 表示游客页（直播数据刷新）：不注入任何登录态。
      *
-     * @param useLogin false 表示游客页（直播数据刷新）：不注入任何登录态，
-     *                 让平台只看到一台匿名浏览器，同账号多房间才不会因为页面自带的弹幕连接互相顶号
+     * @param cookieOverride 要注入的账号 Cookie；null/空 = 游客，不注入
      */
-    public static void setRoomCookie(DouYinRoom room, MyBrowser myBrowser, boolean useLogin) {
-        if (!useLogin) {
+    public static void setRoomCookie(DouYinRoom room, MyBrowser myBrowser, String cookieOverride) {
+        if (StrUtil.isBlank(cookieOverride)) {
             return;
         }
+        String target = cookieOverride.trim();
         try {
-            String roomCookie = room.getCookie();
-            // 房间 Cookie 其实就是池里那份时（initSetting 从池里兜底来的），按池处理，才允许回写轮换值
+            // 和平台池里那份一致时按池处理，才允许把页面轮换出的新值回写
             String jarCookie = CookieJar.get(CookiePlatform.DouYin);
-            String override = StrUtil.isNotBlank(roomCookie) && !roomCookie.equals(jarCookie) ? roomCookie : null;
-            CookieJar.applyTo(myBrowser.getContent(), CookiePlatform.DouYin, override);
+            String override = target.equals(jarCookie) ? null : target;
+            String current = myBrowser.getContent().getCookie();
+            // 工厂建上下文时会先注入池里的主 Cookie（可能是另一个账号）。指定了别的账号时
+            // 必须强制覆盖，否则 applyTo 会认为「本上下文已指定 Cookie」而直接跳过，弹幕就连错号。
+            String currentAccount = CookiePlatform.DouYin.accountId(current);
+            String targetAccount = CookiePlatform.DouYin.accountId(target);
+            boolean force = StrUtil.isNotBlank(current) && !target.equals(current)
+                    && (currentAccount == null || !currentAccount.equals(targetAccount));
+            CookieJar.applyTo(myBrowser.getContent(), CookiePlatform.DouYin, override, force);
         } catch (Exception e) {
             log.warn("注入抖音 Cookie 失败，继续无 Cookie 解析：{}", e.getMessage());
         }

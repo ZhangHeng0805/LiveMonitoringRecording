@@ -210,6 +210,25 @@ public final class CookieJar {
     }
 
     /**
+     * 把一份<b>游客</b> Cookie 注入上下文：只往这个域写值，不进池、不参与回写、不做版本判断。
+     * 用于「不需要身份但要过风控」的只读页面（如抖音作品解析），避免动用任何登录账号。
+     */
+    public static void applyGuestTo(BrowserContent content, CookiePlatform platform, String guestCookie) {
+        if (content == null || platform == null || StrUtil.isBlank(guestCookie)) {
+            return;
+        }
+        String target = guestCookie.trim();
+        for (String domain : platform.getDomains()) {
+            try {
+                content.setCookie(domain, target);
+            } catch (Exception e) {
+                log.debug("注入 {} 游客 Cookie 到 {} 失败：{}", platform.getFilePrefix(), domain, e.getMessage());
+            }
+        }
+        log.debug("已注入 {} 游客 Cookie（不落池、不回写）", platform.getFilePrefix());
+    }
+
+    /**
      * 合并两份 Cookie，规则：
      * <ol>
      *   <li>base 里没有的键直接补进来（新学到的键）；</li>
@@ -363,6 +382,9 @@ public final class CookieJar {
     /**
      * 落盘：{@code cookie/<Platform>.cookie} 永远是最新的一份，
      * 同时保留 {@code cookie/<Platform>-<账号>.cookie} 账号快照，写 {@code .json} 记录账号与时间。
+     * <p>
+     * 快照按<b>账号 ID</b>命名（不是昵称），并且写入后把同一账号的旧快照清掉：
+     * 同一个账号反复登录、改昵称，都不会在 cookie 目录里留下新旧两份，账号池也就不会把同一账号当成两个。
      */
     public static Path writeFile(CookiePlatform platform, String cookie, String user) {
         try {
@@ -370,15 +392,20 @@ public final class CookieJar {
             Files.createDirectories(dir);
             Path latest = dir.resolve(platform.getFilePrefix() + COOKIE_SUFFIX);
             writeAtomically(latest, cookie);
-            Path snapshot = null;
-            if (StrUtil.isNotBlank(user)) {
-                String safeUser = user.replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
-                snapshot = dir.resolve(platform.getFilePrefix() + "-" + safeUser + COOKIE_SUFFIX);
-                writeAtomically(snapshot, cookie);
+            String account = platform.accountId(cookie);
+            if (StrUtil.isNotBlank(account)) {
+                // 账号 ID 稳定，用它当文件名，改昵称也不会多出一份
+                writeAtomically(dir.resolve(platform.getFilePrefix() + "-" + safeFileName(account) + COOKIE_SUFFIX), cookie);
+            } else if (StrUtil.isNotBlank(user)) {
+                writeAtomically(dir.resolve(platform.getFilePrefix() + "-" + safeFileName(user) + COOKIE_SUFFIX), cookie);
+            }
+            if (StrUtil.isNotBlank(account)) {
+                pruneSameAccount(platform, dir, account, cookie);
             }
             StringBuilder meta = new StringBuilder();
             meta.append("{\"platform\":\"").append(platform.getFilePrefix()).append("\",")
                     .append("\"user\":\"").append(user == null ? "" : user.replace("\"", "\\\"")).append("\",")
+                    .append("\"account\":\"").append(account == null ? "" : account).append("\",")
                     .append("\"savedAt\":\"").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date())).append("\",")
                     .append("\"length\":").append(cookie.length()).append("}");
             writeAtomically(dir.resolve(platform.getFilePrefix() + ".json"), meta.toString());
@@ -386,6 +413,35 @@ public final class CookieJar {
         } catch (Exception e) {
             log.warn("保存 {} Cookie 失败：{}", platform.getFilePrefix(), e.getMessage());
             return null;
+        }
+    }
+
+    private static String safeFileName(String name) {
+        return name.replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
+    }
+
+    /**
+     * 删掉同一账号的历史快照（按文件内容里的账号 ID 认，不认文件名，昵称命名的老文件也能清掉）。
+     */
+    private static void pruneSameAccount(CookiePlatform platform, Path dir, String account, String keepCookie) {
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, platform.getFilePrefix() + "-*" + COOKIE_SUFFIX)) {
+            for (Path path : stream) {
+                String content = readQuietly(path);
+                if (StrUtil.isBlank(content) || content.equals(keepCookie)) {
+                    continue;
+                }
+                String fileAccount = platform.accountId(content);
+                if (account.equals(fileAccount)) {
+                    try {
+                        Files.deleteIfExists(path);
+                        log.info("清理同一账号的历史 Cookie 快照：{}", path.getFileName());
+                    } catch (IOException e) {
+                        log.warn("清理历史 Cookie 快照失败：{}（{}）", path.getFileName(), e.getMessage());
+                    }
+                }
+            }
+        } catch (IOException e) {
+            log.debug("扫描 {} Cookie 快照失败：{}", platform.getFilePrefix(), e.getMessage());
         }
     }
 

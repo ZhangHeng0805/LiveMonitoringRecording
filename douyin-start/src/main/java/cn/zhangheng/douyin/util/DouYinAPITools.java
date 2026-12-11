@@ -8,6 +8,7 @@ import cn.hutool.json.JSONUtil;
 import cn.zhangheng.browser.cookie.CookieJar;
 import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.common.util.UserAgentUtil;
+import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import cn.zhangheng.record.util.HttpHeaderUtil;
 import com.zhangheng.util.ThrowableUtil;
@@ -39,7 +40,39 @@ public class DouYinAPITools {
      */
     private static final AtomicLong LAST_POOL_AT = new AtomicLong(0);
     private static final long POOL_MIN_INTERVAL_MS = 5_000L;
+    /**
+     * 进程级游客 Cookie。作品解析这类「只读、不需要身份」的请求共用这一份，
+     * 既不用每篇作品重新访问一次首页，也不会动用任何登录账号。
+     */
+    private static volatile String GUEST_COOKIE;
+    private static volatile long GUEST_COOKIE_AT = 0L;
+    private static final long GUEST_COOKIE_TTL_MS = 30 * 60_000L;
     private int refreshCount;
+
+    /**
+     * 取一份游客 Cookie（30 分钟内复用）。给作品解析等不需要登录态的页面/接口用。
+     */
+    public static String guestCookie() {
+        String cached = GUEST_COOKIE;
+        if (StrUtil.isNotBlank(cached) && System.currentTimeMillis() - GUEST_COOKIE_AT < GUEST_COOKIE_TTL_MS) {
+            return cached;
+        }
+        return refreshGuestCookie();
+    }
+
+    private static synchronized String refreshGuestCookie() {
+        String cached = GUEST_COOKIE;
+        if (StrUtil.isNotBlank(cached) && System.currentTimeMillis() - GUEST_COOKIE_AT < GUEST_COOKIE_TTL_MS) {
+            return cached;
+        }
+        DouYinAPITools guest = new DouYinAPITools(Room.Platform.DouYin.getMainUrl());
+        String cookie = guest.cookie;
+        if (StrUtil.isNotBlank(cookie)) {
+            GUEST_COOKIE = cookie;
+            GUEST_COOKIE_AT = System.currentTimeMillis();
+        }
+        return cookie;
+    }
 
     public int getCount() {
         return count.get();

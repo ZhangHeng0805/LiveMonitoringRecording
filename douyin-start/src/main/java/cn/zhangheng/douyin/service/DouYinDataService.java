@@ -6,6 +6,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.douyin.bean.DouYinRoom;
+import cn.zhangheng.douyin.browser.DouYinAccountPool;
 import cn.zhangheng.douyin.browser.DouYinDataHandler;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.RoomSetting;
@@ -80,6 +81,13 @@ public class DouYinDataService {
     public boolean refresh(boolean force) {
         boolean success = false;
         if (!room.isLiving() || room.getBrowserApi().getDataUrl() == null) {
+            // 开播那一刻抢账号：抢到就用账号页拉流并把账号租到本场弹幕结束，抢不到本场走游客
+            if (!room.isLiving()) {
+                DouYinAccountPool.acquireFor(room);
+            }
+            if (StrUtil.isNotBlank(room.getAccountId())) {
+                handler.preferAccountOnce();
+            }
             success = handler.request();
             if (!success) {
                 recordError("抖音页面数据抓取失败（疑似风控、Cookie 失效或页面结构变化）");

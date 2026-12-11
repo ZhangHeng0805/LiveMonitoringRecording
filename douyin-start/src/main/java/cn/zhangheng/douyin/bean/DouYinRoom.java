@@ -7,6 +7,7 @@ import cn.zhangheng.browser.bean.BrowserAPI;
 import cn.zhangheng.browser.cookie.CookieJar;
 import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.common.jmx.JmxAttribute;
+import cn.zhangheng.douyin.browser.DouYinAccountPool;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.Setting;
@@ -49,6 +50,20 @@ public class DouYinRoom extends Room {
     @PropIgnore
     @ToString.Exclude
     private volatile long webcastWssTime;
+    /**
+     * 本场租到的抖音账号 ID 与 Cookie（{@link cn.zhangheng.douyin.browser.DouYinAccountPool}）。
+     * 同一账号同一时间只允许一个直播间占用；抢不到就为空，整场走游客。
+     */
+    @PropIgnore
+    @ToString.Exclude
+    private volatile String accountId;
+    @PropIgnore
+    @ToString.Exclude
+    private volatile String leasedCookie;
+    /** 数据刷新页（游客上下文）当前的 Cookie，弹幕抢不到账号时沿用这份游客身份 */
+    @PropIgnore
+    @ToString.Exclude
+    private volatile String guestCookie;
     @JmxAttribute(desc = "总观看人数")
     //总观看人数
     private volatile String totalUserStr;
@@ -147,6 +162,10 @@ public class DouYinRoom extends Room {
         setBrowserApi(null);
         setWebcastWss(null);
         setWebcastWssTime(0);
+        setGuestCookie(null);
+        // 新一轮监听开始前把上一轮可能残留的账号租约还回池里（按房间 key 释放，重复调用安全）。
+        // 只清引用不释放会让账号在进程内永远显示被占用，后面的直播间再也抢不到它。
+        DouYinAccountPool.releaseFor(this);
     }
 
 }

@@ -125,4 +125,12 @@ public abstract class RoomService<T extends Room> {
     public void restartDanmakuConnection() {
     }
 
+    /**
+     * 监听结束（下播收尾、手动停止监听、进程退出）时的统一清理点。
+     * 平台持有的独占资源（如抖音账号租约）必须在这里归还，否则进程内会一直显示被占用。
+     * 默认不处理，平台按需覆写；实现必须可重复调用。
+     */
+    public void onMonitorStop() {
+    }
+
 }

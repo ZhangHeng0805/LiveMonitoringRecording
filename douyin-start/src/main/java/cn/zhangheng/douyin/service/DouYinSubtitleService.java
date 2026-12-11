@@ -2,6 +2,7 @@ package cn.zhangheng.douyin.service;
 
 import cn.zhangheng.douyin.bean.DouYinRoomCounter;
 import cn.zhangheng.douyin.bean.DouYinRoom;
+import cn.zhangheng.douyin.browser.DouYinAccountPool;
 import cn.zhangheng.douyin.browser.DouYinWebcast;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.subtitle.AssGenerator;
@@ -65,6 +66,8 @@ public class DouYinSubtitleService {
             webcast = new DouYinWebcast(room);
         }
         if (webcast == null || webcast.isRunning()) return;
+        // 手动开弹幕时房间可能还没走开播刷新，这里补一次抢账号；已租到的账号原样返回
+        DouYinAccountPool.acquireFor(room);
         if (subtitleLog == null || chatLog == null) {
             try {
                 String timePrefixName = TimeUtil.toTime(room.getStartTime(), "yyyy-MM-dd HH-mm-ss");
@@ -176,6 +179,8 @@ public class DouYinSubtitleService {
                 subtitleLog = null;
             }
         }
+        // 弹幕结束 = 本场监听结束，账号在这里才归还给账号池（下一场再重新抢）
+        DouYinAccountPool.releaseFor(room);
     }
 
     /**
@@ -201,7 +206,7 @@ public class DouYinSubtitleService {
         } else {
             health.setState("连接已断开");
         }
-        // 游客态在账号空闲后自动切回登录态（拿回礼物/进场数据），判断很轻，真正的重连在后台线程
+        // 少数情况下房间是先起弹幕、后拿到账号（比如手动开启弹幕时账号才空出来），这里顺带补一次升级
         if (w != null) {
             w.tryUpgradeToLogin();
         }

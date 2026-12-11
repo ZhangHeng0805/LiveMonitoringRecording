@@ -209,6 +209,7 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
             //直播结束，结束监听
             state = State.END;
             isRunning.set(false);
+            releaseRoomResources();
             if (listener != null) {
                 listener.onStop();
             }
@@ -253,6 +254,19 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
     public void stop(boolean force) {
         state = State.END;
         super.stop(force);
+        releaseRoomResources();
+    }
+
+    /**
+     * 归还本房间占用的进程级资源（抖音账号租约等）。
+     * 下播收尾、手动停监听都要走这里，且必须能重复调用。
+     */
+    private void releaseRoomResources() {
+        try {
+            roomService.onMonitorStop();
+        } catch (Throwable e) {
+            log.warn("监听结束时释放房间资源失败：{}", ThrowableUtil.getAllCauseMessage(e));
+        }
     }
 
 

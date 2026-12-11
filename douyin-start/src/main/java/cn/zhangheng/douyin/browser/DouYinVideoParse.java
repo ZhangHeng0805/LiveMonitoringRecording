@@ -16,6 +16,7 @@ import cn.zhangheng.common.cache.CacheWithOnceLoadHelper;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.douyin.bean.work.DouYinWork;
 import cn.zhangheng.douyin.bean.work.DouYinWorkCounter;
+import cn.zhangheng.douyin.util.DouYinAPITools;
 import cn.zhangheng.douyin.util.DouYinUtil;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.bean.work.Author;
@@ -313,30 +314,24 @@ public class DouYinVideoParse {
 
 
     /**
-     * 抖音作品页需要登录态才稳定返回详情，缺失 Cookie 时接口常见「200 + 空 body」。
+     * 作品解析只用游客 Cookie。
      * <p>
-     * 统一走 {@link CookieJar}：优先用平台 Cookie 池（登录脚本那份）；池里为空时把配置里的内联
-     * Cookie 当作种子放进池里，这样页面轮换出的 ttwid/msToken 也能回写，下次解析直接用新的。
+     * 作品页对匿名访问是开放的，用登录态解析反而有两个坏处：一是把只读的解析流量算到账号头上，
+     * 二是账号可能正被某个直播间租用在跑弹幕，页面自带的请求会干扰那个直播间。
+     * 所以这里在请求头里先取游客 Cookie（{@link DouYinAPITools#guestCookie()}，30 分钟内复用），
+     * 再把同一份 Cookie 注入浏览器上下文，让页面和接口看到同一个身份。
      */
     private static synchronized void applyDouyinCookie(MyBrowser myBrowser) {
         try {
-            CookiePlatform platform = CookiePlatform.DouYin;
-            if (StrUtil.isBlank(CookieJar.get(platform))) {
-                Setting setting = ConfigKit.get(Setting.class);
-                String configured = setting == null ? null : Setting.parseCookie(setting.getCookieDouYin());
-                if (StrUtil.isNotBlank(configured)) {
-                    // 只放内存，不落盘：配置里本来就是用户自己维护的那份
-                    CookieJar.put(platform, configured, null, false);
-                    log.debug("作品解析：已把配置中的抖音 Cookie 作为种子放入 Cookie 池");
-                }
-            }
-            if (StrUtil.isBlank(CookieJar.get(platform))) {
-                log.debug("未配置抖音 Cookie，作品解析以游客态进行，可能被风控");
+            String guest = DouYinAPITools.guestCookie();
+            if (StrUtil.isBlank(guest)) {
+                log.debug("未取到游客 Cookie，作品解析以匿名浏览器进行，可能被风控");
                 return;
             }
-            CookieJar.applyTo(myBrowser.getContent(), platform, null);
+            // 只注入、不往平台池里写：游客 Cookie 不属于任何账号
+            CookieJar.applyGuestTo(myBrowser.getContent(), CookiePlatform.DouYin, guest);
         } catch (Exception e) {
-            log.warn("注入抖音 Cookie 失败，继续无 Cookie 解析：{}", e.getMessage());
+            log.warn("注入游客 Cookie 失败，继续无 Cookie 解析：{}", e.getMessage());
         }
     }
 

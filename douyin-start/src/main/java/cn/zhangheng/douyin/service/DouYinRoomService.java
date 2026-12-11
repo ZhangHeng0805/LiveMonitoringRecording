@@ -1,5 +1,6 @@
 package cn.zhangheng.douyin.service;
 
+import cn.zhangheng.douyin.browser.DouYinAccountPool;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.service.RoomService;
 import cn.zhangheng.douyin.bean.DouYinRoom;
@@ -67,5 +68,18 @@ public class DouYinRoomService extends RoomService<DouYinRoom> {
     @Override
     public void restartDanmakuConnection() {
         subtitleService.restartConnection();
+    }
+
+    /**
+     * 监听结束：弹幕线程先停（内部会释放账号租约），再兜底释放一次，
+     * 保证下播、手动停监听这些路径都不会把账号永久占住。
+     */
+    @Override
+    public void onMonitorStop() {
+        try {
+            subtitleService.stopSubtitle();
+        } finally {
+            DouYinAccountPool.releaseFor(room);
+        }
     }
 }
