@@ -50,6 +50,11 @@ public class DouYinWebcast {
     private DouYinWebSocket socket;
     /** 连接代次：健康检查重连时用来区分新旧弹幕线程，避免旧线程退出清掉新线程状态 */
     private final AtomicInteger generation = new AtomicInteger();
+    /** 本房间用哪个账号连弹幕（单账号独占闸门的 key） */
+    private volatile String sessionOwner;
+    /** 是否在排队等其它直播间让出同账号的弹幕会话 */
+    @Getter
+    private volatile boolean waitingSession = false;
 
 
     public DouYinWebcast(DouYinRoom room) {
@@ -171,8 +176,13 @@ public class DouYinWebcast {
         final int generation = this.generation.incrementAndGet();
         isRunning = true;
         this.webcastThread = new Thread(() -> {
+            // 抖音同一账号同时只能在一个直播间有弹幕连接，先抢会话，抢不到就排队等
+            String owner = DouYinWsSession.ownerOf(room);
+            sessionOwner = owner;
             try {
-
+                if (!awaitSession(owner, generation)) {
+                    return;
+                }
                 WebSocketModel wss = getWss(room);
                 if (room.isLiving()) {
                     int tryCount = 0;
@@ -192,15 +202,49 @@ public class DouYinWebcast {
                     }
                 }
             } finally {
-                log.debug("直播弹幕结束！");
+                // 只有「当前这一代」才交还会话：重连时旧线程晚退出，不能把新线程刚拿到的会话放掉
                 if (this.generation.get() == generation) {
+                    DouYinWsSession.release(owner, room.getRoomKey());
+                    waitingSession = false;
                     room.setSubtitleRunning(false);
                     isRunning = false;
                 }
+                log.debug("直播弹幕结束！");
             }
         });
         webcastThread.setName(room.getNickname() + "[" + room.getId() + "]" + "弹幕监听");
         webcastThread.start();
+    }
+
+    /**
+     * 抢同账号的弹幕会话：抢不到就每 10 秒重试一次，持有者下播/断开会立刻让出。
+     * 排队期间直播状态刷新与录制完全不受影响，只是没有弹幕。
+     *
+     * @return true 表示拿到会话，可以继续连；false 表示被 stop 打断
+     */
+    private boolean awaitSession(String owner, int generation) {
+        while (isRunning && this.generation.get() == generation) {
+            if (DouYinWsSession.tryAcquire(owner, room.getRoomKey())) {
+                if (waitingSession) {
+                    log.info("同账号的弹幕会话已轮到本直播间[{}]，开始连接", room.getId());
+                }
+                waitingSession = false;
+                return true;
+            }
+            if (!waitingSession) {
+                waitingSession = true;
+                log.warn("同账号已在直播间[{}]建立弹幕连接，本直播间[{}]弹幕排队等待（抖音限制单账号同时只能进一个直播间，录制与在线人数不受影响）",
+                        DouYinWsSession.holder(owner), room.getId());
+            }
+            try {
+                Thread.sleep(10_000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        waitingSession = false;
+        return false;
     }
 
     public void setMessageListener(MessageListener messageListener) {
@@ -214,6 +258,14 @@ public class DouYinWebcast {
     }
 
     public void stop() {
+        stopInternal(true);
+    }
+
+    /**
+     * @param releaseSession 是否交还同账号的弹幕会话。重连时要传 false：
+     *                       会话还是本房间的，交还出去会被排队中的其它直播间抢走
+     */
+    private void stopInternal(boolean releaseSession) {
         // 作废当前这一代，旧线程退出时不再改动运行标记
         generation.incrementAndGet();
         isRunning = false;
@@ -227,6 +279,11 @@ public class DouYinWebcast {
         if (thread != null) {
             thread.interrupt();
         }
+        if (releaseSession) {
+            // 主动让出会话，排队中的直播间不用等租约过期
+            DouYinWsSession.release(sessionOwner, room.getRoomKey());
+        }
+        waitingSession = false;
     }
 
     /**
@@ -234,7 +291,12 @@ public class DouYinWebcast {
      */
     public boolean isConnected() {
         DouYinWebSocket s = socket;
-        return s != null && s.isConnected();
+        boolean connected = s != null && s.isConnected();
+        if (connected) {
+            // 健康检查是准点心跳，顺便给会话续约，证明本房间仍然活着
+            DouYinWsSession.renew(sessionOwner, room.getRoomKey());
+        }
+        return connected;
     }
 
     public long getConnectedSinceMs() {
@@ -244,7 +306,11 @@ public class DouYinWebcast {
 
     public long getLastMessageMs() {
         DouYinWebSocket s = socket;
-        return s == null ? 0L : s.getLastMessageMs();
+        if (s != null) {
+            DouYinWsSession.renew(sessionOwner, room.getRoomKey());
+            return s.getLastMessageMs();
+        }
+        return 0L;
     }
 
     /**
@@ -256,7 +322,8 @@ public class DouYinWebcast {
             return;
         }
         log.warn("抖音弹幕连接疑似假死，重建弹幕连接：{}", room.getNickname());
-        stop();
+        // 重连不交还会话：这个账号的弹幕仍然归本房间，交还出去会被排队中的直播间抢走
+        stopInternal(false);
         if (room.isLiving()) {
             start();
         }

@@ -195,6 +195,9 @@ public class DouYinSubtitleService {
             health.setState("未开启");
         } else if (connected) {
             health.setState("已连接");
+        } else if (running && w.isWaitingSession()) {
+            // 抖音单账号同时只能进一个直播间，这里不是故障，是在排队
+            health.setState("排队等待（同账号已在其它直播间）");
         } else if (running) {
             health.setState("连接中");
         } else {
