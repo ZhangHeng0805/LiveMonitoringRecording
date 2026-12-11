@@ -1,5 +1,6 @@
 package cn.zhangheng.kuaishou.service;
 
+import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.record.service.MonitorMain;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.util.LogUtil;
@@ -26,7 +27,11 @@ public class KuaiShouMain extends MonitorMain<KuaiShouRoom, KuaiShouMonitor> {
     @Override
     public String statistics(LogUtil logUtil, KuaiShouRoom room) {
         if (room.isLiving() || room.getLikeCount() != null) {
-            String info = "粉丝数：" + room.getFollowers() + "，点赞数：" + room.getLikeCount();
+            String info = "粉丝数：" + StrUtil.blankToDefault(room.getFollowers(), "-")
+                    + "，点赞数：" + StrUtil.blankToDefault(room.getLikeCount(), "-");
+            if (room.getOnlineCount() != null) {
+                info += "，在线：" + room.getOnlineCount();
+            }
             if (logUtil != null) {
                 try {
                     logUtil.log(info);

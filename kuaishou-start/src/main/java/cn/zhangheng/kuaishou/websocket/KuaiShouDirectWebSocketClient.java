@@ -10,6 +10,7 @@ import tech.ordinaryroad.live.chat.client.kuaishou.netty.handler.KuaishouBinaryF
 import tech.ordinaryroad.live.chat.client.kuaishou.netty.handler.KuaishouCodecHandler;
 import tech.ordinaryroad.live.chat.client.kuaishou.netty.handler.KuaishouConnectionHandler;
 import tech.ordinaryroad.live.chat.client.servers.netty.client.base.BaseNettyClient;
+import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.handler.codec.http.DefaultHttpHeaders;
 import io.netty.handler.codec.http.websocketx.WebSocketClientProtocolConfig;
@@ -36,16 +37,41 @@ public class KuaiShouDirectWebSocketClient extends BaseNettyClient<
 
     private final KuaishouApis.RoomInitResult roomInitResult;
     private final String cookie;
+    /** 自己持有的 EventLoopGroup：init 失败或 destroy 时都要显式释放，避免每次重连漏一条 Netty 线程 */
+    private final NioEventLoopGroup eventLoopGroup;
 
     public KuaiShouDirectWebSocketClient(KuaishouLiveChatClientConfig config,
                                         KuaishouApis.RoomInitResult roomInitResult,
                                         String cookie,
                                         IKuaishouMsgListener listener) {
-        super(config, new io.netty.channel.nio.NioEventLoopGroup(1), null);
+        this(config, roomInitResult, cookie, listener, new NioEventLoopGroup(1));
+    }
+
+    private KuaiShouDirectWebSocketClient(KuaishouLiveChatClientConfig config,
+                                         KuaishouApis.RoomInitResult roomInitResult,
+                                         String cookie,
+                                         IKuaishouMsgListener listener,
+                                         NioEventLoopGroup eventLoopGroup) {
+        super(config, eventLoopGroup, null);
+        this.eventLoopGroup = eventLoopGroup;
         this.roomInitResult = roomInitResult;
         this.cookie = cookie;
         addMsgListener(listener);
-        init();
+        try {
+            init();
+        } catch (RuntimeException e) {
+            eventLoopGroup.shutdownGracefully();
+            throw e;
+        }
+    }
+
+    @Override
+    public void destroy() {
+        try {
+            super.destroy();
+        } finally {
+            eventLoopGroup.shutdownGracefully();
+        }
     }
 
     @Override

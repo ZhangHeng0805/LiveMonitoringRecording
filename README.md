@@ -27,20 +27,20 @@
 
 ## 功能特性
 
-| 能力 | 抖音 | B站 | 快手 |
-| --- | :---: | :---: | :---: |
-| 直播状态监控（开播状态 / 观看人数 / 封面） | ✔ | ✔ | ✔ |
-| 自动录制（Java 原生 / FFmpeg 两种方式） | ✔ | ✔ | ✔ |
-| 循环监听（下播后自动重新等待下一场） | ✔ | ✔ | ✔ |
-| 开播 / 下播通知（息知、微信客户端） | ✔ | ✔ | ✔ |
-| 多渠道录制告警（钉钉 / 飞书 / 企微 / Bark / Webhook / 邮件） | ✔ | ✔ | ✔ |
-| 录制健康检查（启动超时 / 体积停滞 / 反复异常 / 磁盘不足） | ✔ | ✔ | ✔ |
-| 弹幕连接健康检查（连不上 / 长时间无数据自动重连） | ✔ | ✔ | ✔ |
-| 监听刷新健康检查（连续失败 / 长时间无成功，告警附失败原因） | ✔ | ✔ | ✔ |
-| 场次历史、在线人数与观众留存曲线 | ✔ | ✔ | ✔ |
-| 弹幕实时采集与本地持久化 | ✔ | ✔ | — |
-| ASS / SRT 字幕自动生成 | ✔ | ✔ | — |
-| 可视化控制台 + 录制文件在线回放 | ✔ | ✔ | ✔ |
+| 能力                                       |  抖音  |  B站  |  快手  |
+| ---------------------------------------- | :--: | :--: | :--: |
+| 直播状态监控（开播状态 / 观看人数 / 封面）                 |  ✔   |  ✔   |  ✔   |
+| 自动录制（Java 原生 / FFmpeg 两种方式）              |  ✔   |  ✔   |  ✔   |
+| 循环监听（下播后自动重新等待下一场）                       |  ✔   |  ✔   |  ✔   |
+| 开播 / 下播通知（息知、微信客户端）                      |  ✔   |  ✔   |  ✔   |
+| 多渠道录制告警（钉钉 / 飞书 / 企微 / Bark / Webhook / 邮件） |  ✔   |  ✔   |  ✔   |
+| 录制健康检查（启动超时 / 体积停滞 / 反复异常 / 磁盘不足）        |  ✔   |  ✔   |  ✔   |
+| 弹幕连接健康检查（连不上 / 长时间无数据自动重连）               |  ✔   |  ✔   |  ✔   |
+| 监听刷新健康检查（连续失败 / 长时间无成功，告警附失败原因）          |  ✔   |  ✔   |  ✔   |
+| 场次历史、在线人数与观众留存曲线                         |  ✔   |  ✔   |  ✔   |
+| 弹幕实时采集与本地持久化                             |  ✔   |  ✔   |  —   |
+| ASS / SRT 字幕自动生成                         |  ✔   |  ✔   |  —   |
+| 可视化控制台 + 录制文件在线回放                        |  ✔   |  ✔   |  ✔   |
 
 **能力说明**
 
@@ -90,19 +90,19 @@
 <details>
 <summary>模块职责明细（11 个 Maven 模块）</summary>
 
-| 模块 | 性质 | 职责 |
-| --- | --- | --- |
-| live-monitor-record | 主程序 | 集成入口（FileModeMain / Main）、本地 HTTP 控制台、服务与隧道编排 |
-| live-common | 核心 | 监听生命周期、录制、HTTP 基类、通知托盘、授权、Room 模型 |
-| douyin-start | 平台适配 | 抖音取数、弹幕服务、字幕生成、统计表 |
-| bilibili-start | 平台适配 | B站接口取数 + 登录 Cookie |
-| kuaishou-start | 平台适配 | 快手页面 InitialState 提取直播信息 |
-| browser-utils | 基础能力 | Playwright 浏览器 / 上下文池、定时清理、登录取 Cookie |
-| douyin-fetcher | 基础能力 | 抖音弹幕协议：WebSocket、protobuf 解码、消息分发 |
-| common-libs | 基础设施 | 配置注入、JMX 动态 MBean、单飞缓存、优先级任务队列、通用工具 |
-| cpolar-tool | 基础能力 | 内网穿透进程管理与公网地址解析 |
-| activation-tool | 独立工具 | 激活码生成，不参与主程序运行 |
-| smart-video-frame-extractor | 独立工具 | 视频抽帧与画面质量评分，主程序未依赖 |
+| 模块                          | 性质   | 职责                                       |
+| --------------------------- | ---- | ---------------------------------------- |
+| live-monitor-record         | 主程序  | 集成入口（FileModeMain / Main）、本地 HTTP 控制台、服务与隧道编排 |
+| live-common                 | 核心   | 监听生命周期、录制、HTTP 基类、通知托盘、授权、Room 模型        |
+| douyin-start                | 平台适配 | 抖音取数、弹幕服务、字幕生成、统计表                       |
+| bilibili-start              | 平台适配 | B站接口取数 + 登录 Cookie                       |
+| kuaishou-start              | 平台适配 | 快手页面 InitialState 提取直播信息                 |
+| browser-utils               | 基础能力 | Playwright 浏览器 / 上下文池、定时清理、登录取 Cookie    |
+| douyin-fetcher              | 基础能力 | 抖音弹幕协议：WebSocket、protobuf 解码、消息分发        |
+| common-libs                 | 基础设施 | 配置注入、JMX 动态 MBean、单飞缓存、优先级任务队列、通用工具      |
+| cpolar-tool                 | 基础能力 | 内网穿透进程管理与公网地址解析                          |
+| activation-tool             | 独立工具 | 激活码生成，不参与主程序运行                           |
+| smart-video-frame-extractor | 独立工具 | 视频抽帧与画面质量评分，主程序未依赖                       |
 
 </details>
 
@@ -110,13 +110,13 @@
 
 ### 1. 环境准备
 
-| 依赖 | 要求 | 说明 |
-| --- | --- | --- |
-| JDK | 1.8 或更高 | 开发与运行均为 JDK 8 验证通过 |
-| 操作系统 | Windows（已验证） | Java 跨平台，理论支持 macOS / Linux，但仅 Windows 实测 |
-| 配置文件 | `xxxr.setting` | 仓库内已提供模板，放在 jar 同目录 |
-| 激活凭证 | `xxxr-activation.lic` | 可选；与设备绑定，[联系作者获取](https://github.com/ZhangHeng0805/LiveMonitoringRecording)。缺失时进入首次试用期（默认 7 天） |
-| ffmpeg | 可选 | 使用 FFmpeg 录制或转 MP4 时需要，放在 `bin/` 下并配置路径 |
+| 依赖     | 要求                    | 说明                                       |
+| ------ | --------------------- | ---------------------------------------- |
+| JDK    | 1.8 或更高               | 开发与运行均为 JDK 8 验证通过                       |
+| 操作系统   | Windows（已验证）          | Java 跨平台，理论支持 macOS / Linux，但仅 Windows 实测 |
+| 配置文件   | `xxxr.setting`        | 仓库内已提供模板，放在 jar 同目录                      |
+| 激活凭证   | `xxxr-activation.lic` | 可选；与设备绑定，[联系作者获取](https://github.com/ZhangHeng0805/LiveMonitoringRecording)。缺失时进入首次试用期（默认 7 天） |
+| ffmpeg | 可选                    | 使用 FFmpeg 录制或转 MP4 时需要，放在 `bin/` 下并配置路径  |
 
 ### 2. 编译打包
 
@@ -387,9 +387,9 @@ pause
 
 控制台支持两种访问形态，鉴权统一收敛成三级令牌：
 
-| 形态 | 前端位置 | 鉴权方式 |
-| --- | --- | --- |
-| 本地直连 | 后端自带页面 `http://127.0.0.1:8005/` | `Authorization: Bearer <令牌>`（页面自动换取） |
+| 形态   | 前端位置                              | 鉴权方式                                     |
+| ---- | --------------------------------- | ---------------------------------------- |
+| 本地直连 | 后端自带页面 `http://127.0.0.1:8005/`   | `Authorization: Bearer <令牌>`（页面自动换取）     |
 | 跨站远程 | GitHub Pages / 任意静态托管 + cpolar 域名 | `Authorization: Bearer <令牌>`（浏览器会拦截第三方 Cookie，不能依赖 Cookie） |
 
 两种形态走的是同一套令牌，没有"同源靠 Cookie"的特殊路径：早期 `client-info/index` 会下发 `_sid/_cid/_token` 会话 Cookie 作为同源兜底，但那份额外令牌没有实际消费者，每次下发还会往令牌注册表塞一条 `typ` 为空的记录，现已整条下线（端点保留、直接回 `200`，仅为兼容浏览器缓存的旧脚本）。
@@ -400,11 +400,11 @@ pause
 
 **三级鉴权**
 
-| 级别 | 访问凭证 | 凭怎么拿 | 覆盖接口 |
-| --- | --- | --- | --- |
-| 公开 `PUBLIC` | 不需要令牌 | — | 页面/脚本/皮肤、`action/token`、`action/auth`、`client-info`（埋点，仅 `POST`） |
-| 普通 `NORMAL` | 普通令牌 | `action/token` 公开签发，无需秘钥 | `info/getThread`（线程池与监听上限）、`api/rooms`（返回体自动脱敏）、`api/videoParsing`（抖音作品解析）、`action/refresh`、`action/parseDouYinLink` |
-| 私密 `PRIVATE` | 秘钥令牌 | `action/auth?actionKey=<设备标识ID>` 用操作秘钥换取 | `action/*` 写操作（监听/录制/新增/删除/设置/浏览器/退出）、`fileRes/*`、`room-recycle/*`、`client-info/log`、`config/*` |
+| 级别           | 访问凭证  | 凭怎么拿                                     | 覆盖接口                                     |
+| ------------ | ----- | ---------------------------------------- | ---------------------------------------- |
+| 公开 `PUBLIC`  | 不需要令牌 | —                                        | 页面/脚本/皮肤、`action/token`、`action/auth`、`client-info`（埋点，仅 `POST`） |
+| 普通 `NORMAL`  | 普通令牌  | `action/token` 公开签发，无需秘钥                 | `info/getThread`（线程池与监听上限）、`api/rooms`（返回体自动脱敏）、`api/videoParsing`（抖音作品解析）、`action/refresh`、`action/parseDouYinLink` |
+| 私密 `PRIVATE` | 秘钥令牌  | `action/auth?actionKey=<设备标识ID>` 用操作秘钥换取 | `action/*` 写操作（监听/录制/新增/删除/设置/浏览器/退出）、`fileRes/*`、`room-recycle/*`、`client-info/log`、`config/*` |
 
 秘钥令牌也能访问普通接口；普通令牌访问私密接口一律 403。页面本身可公开分享，陌生人拿到普通令牌即可看实时面板，但敏感字段已脱敏。
 
@@ -442,12 +442,12 @@ pause
 
 **本地存储键**
 
-| 键 | 说明 |
-| --- | --- |
-| `actionKey` | 操作秘钥（设备标识 ID），勾选「记住秘钥」后写入 |
-| `lmr.api.pubToken` / `lmr.api.pubTokenExp` | 普通令牌及其到期时间戳（毫秒） |
-| `lmr.api.secretToken` / `lmr.api.secretTokenExp` | 秘钥令牌及其到期时间戳（毫秒） |
-| `lmr.api.token` / `lmr.api.tokenExp` | 旧版单一令牌键，读取后自动迁移为秘钥令牌 |
+| 键                                        | 说明                        |
+| ---------------------------------------- | ------------------------- |
+| `actionKey`                              | 操作秘钥（设备标识 ID），勾选「记住秘钥」后写入 |
+| `lmr.api.pubToken` / `lmr.api.pubTokenExp` | 普通令牌及其到期时间戳（毫秒）           |
+| `lmr.api.secretToken` / `lmr.api.secretTokenExp` | 秘钥令牌及其到期时间戳（毫秒）           |
+| `lmr.api.token` / `lmr.api.tokenExp`     | 旧版单一令牌键，读取后自动迁移为秘钥令牌      |
 
 **接口侧规则**
 
@@ -594,75 +594,75 @@ refresh.health.stallTimeoutSec=180
 #server.api.expireSec=7200
 ```
 
-| 配置 | 必填 | 默认 | 说明 |
-| --- | :---: | --- | --- |
-| `server.runMode` | ✅ | `COMMAND` | 运行模式，枚举 `COMMAND` / `FILE`。多房间文件监听必须为 `FILE`，否则只监听单个房间 |
-| `record.type` | ✅ | 无 | 录制类型，枚举 `JAVA` / `FFMPEG`（**大写**，不是 0/1） |
-| `record.quality` | — | `HIGH` | 录制画质，枚举 `HIGH`（最高）/ `MIDDLE`（中等）/ `LOW`（最低）：取清晰度排序的对应档位（中等取中间档），房间设置里可单独覆盖 |
-| `activation.filePath` | ✅ | `xxxr-activation.lic` | 激活凭证路径；凭证与设备绑定，文件存在但过期/损坏会导致启动校验不通过（不会退回试用） |
-| `activation.trialDays` | — | 7 | 首次使用试用天数；激活文件缺失时生效，0 或负数表示不开放试用 |
-| `server.monitor.port` | — | 8005 | 可视化控制台端口，范围 1-65535，占用时自动向后累加 |
-| `app.singleInstance` | — | true | 单实例运行；`true` 时同一目录重复启动会直接打开已运行实例的面板并退出，`false` 允许同时跑多个（锁文件为 `logs/instance.lock`，进程退出自动释放） |
-| `record.FlvToMp4` | — | true | 录制结束转 MP4，需 `record.ffmpegPath` 可用 |
-| `record.ffmpegPath` | — | `bin/ffmpeg.exe` | FFmpeg 可执行文件路径 |
-| `record.isLoop` | — | true | 下播后是否重新等待下一场 |
-| `record.openSubtitle` | — | true | 是否开启弹幕记录，抖音 / B站有效 |
-| `monitor.delayIntervalSec` | — | 20 | 轮询间隔秒数，须 ≥10 |
-| `monitor.browser.headless` | — | true | 是否隐藏监听浏览器，排查取数问题时设为 `false` |
-| `storage.enabled` | — | true | 是否把场次、在线采样、录制产物写入本地 SQLite；关闭后历史页为空，录制不受影响 |
-| `storage.path` | — | `data/live-storage.db` | 数据库文件路径，相对路径按程序工作目录解析，首次开播自动建库 |
-| `storage.sampleIntervalSec` | — | 30 | 在线人数采样最短间隔（秒），避免监听间隔很短时把库写爆 |
-| `storage.retentionDays` | — | 180 | 采样点保留天数，`0` 或负数表示永久保留；场次与录制记录长期保留 |
-| `notice.enabled` | — | true | 告警总开关；关闭后只写本地日志与托盘，不向任何外部渠道推送 |
-| `notice.minLevel` | — | INFO | 最低推送级别，枚举 `INFO` / `WARN` / `ERROR`；开播、下播属于 INFO，只想收故障改成 `WARN` |
-| `notice.cooldownSec` | — | 600 | 同一条告警（同房间、同类型）的冷却秒数，`0` 表示不冷却 |
-| `notice.dailyLimit` | — | 200 | 单进程每天最多推送条数，`0` 表示不限 |
-| `notice.channels` | — | 空 | 渠道白名单，逗号分隔：`xizhi,wecom,dingtalk,feishu,webhook,bark,mail,wechat`；留空表示配了哪个地址就推哪个 |
-| `notice.<channel>.types` | — | xizhi/wechat=`live`，其余=`system,monitor,live` | 每个渠道接收的通知类型，逗号分隔。`system`=系统通知，`monitor`=监听通知，`live`=直播通知；支持中文名。例如 `notice.dingtalk.types=system,monitor`、`notice.mail.types=monitor,live` |
-| `notice.xiZhi.url` | — | 空 | 息知推送地址，多个地址用逗号分隔；**默认只收直播通知**，可用 `notice.xiZhi.types` 调整 |
-| `notice.weChat.target` | — | 空 | PC 微信自动发送的聊天对象（建议填唯一备注名或微信号）；**默认只收直播通知**，可用 `notice.weChat.types` 调整 |
-| `notice.weChat.searchSkip` | — | 1 | 微信搜索结果里跳过「搜一搜」等非联系人条目的次数，范围 0-5；实测落错条目时微调 |
-| `notice.dingtalk.webhook` | — | 空 | 钉钉群机器人 Webhook；安全设置选「加签」时再配 `notice.dingtalk.secret` |
-| `notice.wecom.webhook` | — | 空 | 企业微信群机器人 Webhook |
-| `notice.feishu.webhook` | — | 空 | 飞书群机器人 Webhook |
-| `notice.bark.url` | — | 空 | Bark 推送地址，形如 `https://api.day.app/你的Key` |
-| `notice.webhook.url` / `notice.webhook.token` | — | 空 | 通用 Webhook：POST JSON `{title,content,level,category,source,ts}`；token 非空时带 `Authorization: Bearer` |
-| `notice.mail.host` / `port` / `ssl` / `username` / `password` / `from` / `to` | — | 空 / 465 / true | 告警邮件 SMTP；`to` 多个收件人用逗号分隔，QQ 邮箱的 `password` 填授权码 |
-| `record.health.enabled` | — | true | 录制健康检查总开关 |
-| `record.health.intervalSec` | — | 60 | 检查周期（秒），最小 15 |
-| `record.health.startupTimeoutSec` | — | 180 | 开播后录制器超过该时长仍未就绪即告警，最小 30 |
-| `record.health.stallWindowSec` | — | 180 | 录制体积在该窗口内增长小于阈值即判定停滞，最小 60 |
-| `record.health.stallMinBytes` | — | 65536 | 判定「仍在写盘」的最小增量字节数 |
-| `record.health.autoRestart` | — | true | 停滞时是否自动重启录制；每场最多 3 次、间隔 5 分钟 |
-| `record.health.diskFreeGb` | — | 5 | 录制盘剩余空间告警阈值（GB），低于 1GB 自动升级为 ERROR |
-| `record.health.errorLimit` / `record.health.errorWindowSec` | — | 3 / 600 | 统计窗口内录制异常达到该次数即判定「反复异常」并告警 |
-| `danmaku.health.enabled` | — | true | 弹幕连接健康检查总开关 |
-| `danmaku.health.intervalSec` | — | 60 | 检查周期（秒），最小 15 |
-| `danmaku.health.startupTimeoutSec` | — | 120 | 开播且开启弹幕后，超过该时长仍未连上即告警，最小 30 |
-| `danmaku.health.stallWindowSec` | — | 600 | 已连接但该窗口内收不到任何数据（含心跳回复）即判定假死，最小 60 |
-| `danmaku.health.autoReconnect` | — | true | 异常/假死时自动重连；每场最多 3 次、间隔 5 分钟。快手为轮询模式，只告警不重建 |
-| `refresh.health.enabled` | — | true | 监听刷新健康检查总开关 |
-| `refresh.health.intervalSec` | — | 60 | 检查周期（秒），最小 15 |
-| `refresh.health.failureLimit` | — | 3 | 连续刷新失败达到该次数即告警，最小 1 |
-| `refresh.health.stallTimeoutSec` | — | 180 | 超过该时长没有一次刷新成功即告警，最小 60 |
-| `Cookie.Bilibili` / `Cookie.DouYin` / `Cookie.KuaiShou` | — | 空 | 支持 `file:xxx.txt` 文件引用，按平台分别配置 |
-| `living.start.shortcut` / `living.end.shortcut` | — | 空 | 开播 / 下播触发的快捷键，小写、多个用逗号分隔（如 `alt+tab,ctrl+s`） |
-| `monitor.maxMonitorThreads` | — | 10 | 同时在监听的路数上限，1-100，模板未列出需手动添加；新增、从回收站恢复、重新开启监听都会先校验，超限直接拒绝并提示当前占用 |
-| `server.api.expireSec` | — | 7200 | 秘钥令牌有效期（秒），模板未列出需手动添加 |
-| `server.auth.publicTokenEnabled` | — | true | 是否允许公开签发普通令牌；设 `false` 后普通接口也必须先换秘钥令牌 |
-| `server.auth.publicTokenExpireSec` | — | 1800 | 普通令牌有效期（秒），模板未列出需手动添加 |
-| `server.api.publicTokenPerMinute` | — | 30 | 普通令牌签发限流：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
-| `server.api.secretTokenPerMinute` | — | 10 | 秘钥令牌签发限流（`action/auth`）：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
-| `server.api.parsePerMinute` | — | 3 | 抖音作品解析限流：同一 IP 每分钟最多调用次数，`0` 为不限，模板未列出需手动添加 |
-| `server.api.speedTestPerMinute` | — | 6 | 带宽测速限流：同一 IP 每分钟最多测速次数，`0` 为不限 |
-| `server.api.clientInfoPerMinute` | — | 60 | 埋点上报限流（`client-info`）：同一 IP 每分钟最多次数，`0` 为不限 |
-| `server.api.clientInfoMaxBytes` | — | 16384 | 单条埋点请求体上限（字节），超限直接 `413` 且不落日志 |
-| `server.speedTest.urls` | — | 空 | 测速源（逗号分隔的静态大文件），留空用内置镜像：腾讯云 → 华为云 → 南大 → 阿里云 → Cloudflare；填直播流无效 |
-| `server.speedTest.threads` | — | 4 | 测速并发连接数，1-8；多连接汇总才接近真实下行上限 |
-| `server.speedTest.bytes` | — | 10000000 | 单连接最多下载的字节数，总流量约「连接数 × 该值」 |
-| `server.speedTest.timeoutSec` | — | 20 | 单次测速总超时（秒），到点按已下载数据估算 |
-| `server.speedTest.highMbps` | — | 8 | 推荐最高画质的阈值：每路可用带宽 ≥ 该值（Mbps） |
-| `server.speedTest.middleMbps` | — | 4 | 推荐中等画质的阈值：每路可用带宽 ≥ 该值（Mbps），再低按最低画质 |
+| 配置                                       |  必填  | 默认                                       | 说明                                       |
+| ---------------------------------------- | :--: | ---------------------------------------- | ---------------------------------------- |
+| `server.runMode`                         |  ✅   | `COMMAND`                                | 运行模式，枚举 `COMMAND` / `FILE`。多房间文件监听必须为 `FILE`，否则只监听单个房间 |
+| `record.type`                            |  ✅   | 无                                        | 录制类型，枚举 `JAVA` / `FFMPEG`（**大写**，不是 0/1） |
+| `record.quality`                         |  —   | `HIGH`                                   | 录制画质，枚举 `HIGH`（最高）/ `MIDDLE`（中等）/ `LOW`（最低）：取清晰度排序的对应档位（中等取中间档），房间设置里可单独覆盖 |
+| `activation.filePath`                    |  ✅   | `xxxr-activation.lic`                    | 激活凭证路径；凭证与设备绑定，文件存在但过期/损坏会导致启动校验不通过（不会退回试用） |
+| `activation.trialDays`                   |  —   | 7                                        | 首次使用试用天数；激活文件缺失时生效，0 或负数表示不开放试用          |
+| `server.monitor.port`                    |  —   | 8005                                     | 可视化控制台端口，范围 1-65535，占用时自动向后累加            |
+| `app.singleInstance`                     |  —   | true                                     | 单实例运行；`true` 时同一目录重复启动会直接打开已运行实例的面板并退出，`false` 允许同时跑多个（锁文件为 `logs/instance.lock`，进程退出自动释放） |
+| `record.FlvToMp4`                        |  —   | true                                     | 录制结束转 MP4，需 `record.ffmpegPath` 可用       |
+| `record.ffmpegPath`                      |  —   | `bin/ffmpeg.exe`                         | FFmpeg 可执行文件路径                           |
+| `record.isLoop`                          |  —   | true                                     | 下播后是否重新等待下一场                             |
+| `record.openSubtitle`                    |  —   | true                                     | 是否开启弹幕记录，抖音 / B站有效                       |
+| `monitor.delayIntervalSec`               |  —   | 20                                       | 轮询间隔秒数，须 ≥10                             |
+| `monitor.browser.headless`               |  —   | true                                     | 是否隐藏监听浏览器，排查取数问题时设为 `false`              |
+| `storage.enabled`                        |  —   | true                                     | 是否把场次、在线采样、录制产物写入本地 SQLite；关闭后历史页为空，录制不受影响 |
+| `storage.path`                           |  —   | `data/live-storage.db`                   | 数据库文件路径，相对路径按程序工作目录解析，首次开播自动建库           |
+| `storage.sampleIntervalSec`              |  —   | 30                                       | 在线人数采样最短间隔（秒），避免监听间隔很短时把库写爆              |
+| `storage.retentionDays`                  |  —   | 180                                      | 采样点保留天数，`0` 或负数表示永久保留；场次与录制记录长期保留        |
+| `notice.enabled`                         |  —   | true                                     | 告警总开关；关闭后只写本地日志与托盘，不向任何外部渠道推送            |
+| `notice.minLevel`                        |  —   | INFO                                     | 最低推送级别，枚举 `INFO` / `WARN` / `ERROR`；开播、下播属于 INFO，只想收故障改成 `WARN` |
+| `notice.cooldownSec`                     |  —   | 600                                      | 同一条告警（同房间、同类型）的冷却秒数，`0` 表示不冷却            |
+| `notice.dailyLimit`                      |  —   | 200                                      | 单进程每天最多推送条数，`0` 表示不限                     |
+| `notice.channels`                        |  —   | 空                                        | 渠道白名单，逗号分隔：`xizhi,wecom,dingtalk,feishu,webhook,bark,mail,wechat`；留空表示配了哪个地址就推哪个 |
+| `notice.<channel>.types`                 |  —   | xizhi/wechat=`live`，其余=`system,monitor,live` | 每个渠道接收的通知类型，逗号分隔。`system`=系统通知，`monitor`=监听通知，`live`=直播通知；支持中文名。例如 `notice.dingtalk.types=system,monitor`、`notice.mail.types=monitor,live` |
+| `notice.xiZhi.url`                       |  —   | 空                                        | 息知推送地址，多个地址用逗号分隔；**默认只收直播通知**，可用 `notice.xiZhi.types` 调整 |
+| `notice.weChat.target`                   |  —   | 空                                        | PC 微信自动发送的聊天对象（建议填唯一备注名或微信号）；**默认只收直播通知**，可用 `notice.weChat.types` 调整 |
+| `notice.weChat.searchSkip`               |  —   | 1                                        | 微信搜索结果里跳过「搜一搜」等非联系人条目的次数，范围 0-5；实测落错条目时微调 |
+| `notice.dingtalk.webhook`                |  —   | 空                                        | 钉钉群机器人 Webhook；安全设置选「加签」时再配 `notice.dingtalk.secret` |
+| `notice.wecom.webhook`                   |  —   | 空                                        | 企业微信群机器人 Webhook                         |
+| `notice.feishu.webhook`                  |  —   | 空                                        | 飞书群机器人 Webhook                           |
+| `notice.bark.url`                        |  —   | 空                                        | Bark 推送地址，形如 `https://api.day.app/你的Key` |
+| `notice.webhook.url` / `notice.webhook.token` |  —   | 空                                        | 通用 Webhook：POST JSON `{title,content,level,category,source,ts}`；token 非空时带 `Authorization: Bearer` |
+| `notice.mail.host` / `port` / `ssl` / `username` / `password` / `from` / `to` |  —   | 空 / 465 / true                           | 告警邮件 SMTP；`to` 多个收件人用逗号分隔，QQ 邮箱的 `password` 填授权码 |
+| `record.health.enabled`                  |  —   | true                                     | 录制健康检查总开关                                |
+| `record.health.intervalSec`              |  —   | 60                                       | 检查周期（秒），最小 15                            |
+| `record.health.startupTimeoutSec`        |  —   | 180                                      | 开播后录制器超过该时长仍未就绪即告警，最小 30                 |
+| `record.health.stallWindowSec`           |  —   | 180                                      | 录制体积在该窗口内增长小于阈值即判定停滞，最小 60               |
+| `record.health.stallMinBytes`            |  —   | 65536                                    | 判定「仍在写盘」的最小增量字节数                         |
+| `record.health.autoRestart`              |  —   | true                                     | 停滞时是否自动重启录制；每场最多 3 次、间隔 5 分钟             |
+| `record.health.diskFreeGb`               |  —   | 5                                        | 录制盘剩余空间告警阈值（GB），低于 1GB 自动升级为 ERROR       |
+| `record.health.errorLimit` / `record.health.errorWindowSec` |  —   | 3 / 600                                  | 统计窗口内录制异常达到该次数即判定「反复异常」并告警               |
+| `danmaku.health.enabled`                 |  —   | true                                     | 弹幕连接健康检查总开关                              |
+| `danmaku.health.intervalSec`             |  —   | 60                                       | 检查周期（秒），最小 15                            |
+| `danmaku.health.startupTimeoutSec`       |  —   | 120                                      | 开播且开启弹幕后，超过该时长仍未连上即告警，最小 30              |
+| `danmaku.health.stallWindowSec`          |  —   | 600                                      | 已连接但该窗口内收不到任何数据（含心跳回复）即判定假死，最小 60        |
+| `danmaku.health.autoReconnect`           |  —   | true                                     | 异常/假死时自动重连；每场最多 3 次、间隔 5 分钟。快手为轮询模式，只告警不重建 |
+| `refresh.health.enabled`                 |  —   | true                                     | 监听刷新健康检查总开关                              |
+| `refresh.health.intervalSec`             |  —   | 60                                       | 检查周期（秒），最小 15                            |
+| `refresh.health.failureLimit`            |  —   | 3                                        | 连续刷新失败达到该次数即告警，最小 1                      |
+| `refresh.health.stallTimeoutSec`         |  —   | 180                                      | 超过该时长没有一次刷新成功即告警，最小 60                   |
+| `Cookie.Bilibili` / `Cookie.DouYin` / `Cookie.KuaiShou` |  —   | 空                                        | 支持 `file:xxx.txt` 文件引用，按平台分别配置           |
+| `living.start.shortcut` / `living.end.shortcut` |  —   | 空                                        | 开播 / 下播触发的快捷键，小写、多个用逗号分隔（如 `alt+tab,ctrl+s`） |
+| `monitor.maxMonitorThreads`              |  —   | 10                                       | 同时在监听的路数上限，1-100，模板未列出需手动添加；新增、从回收站恢复、重新开启监听都会先校验，超限直接拒绝并提示当前占用 |
+| `server.api.expireSec`                   |  —   | 7200                                     | 秘钥令牌有效期（秒），模板未列出需手动添加                    |
+| `server.auth.publicTokenEnabled`         |  —   | true                                     | 是否允许公开签发普通令牌；设 `false` 后普通接口也必须先换秘钥令牌    |
+| `server.auth.publicTokenExpireSec`       |  —   | 1800                                     | 普通令牌有效期（秒），模板未列出需手动添加                    |
+| `server.api.publicTokenPerMinute`        |  —   | 30                                       | 普通令牌签发限流：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
+| `server.api.secretTokenPerMinute`        |  —   | 10                                       | 秘钥令牌签发限流（`action/auth`）：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
+| `server.api.parsePerMinute`              |  —   | 3                                        | 抖音作品解析限流：同一 IP 每分钟最多调用次数，`0` 为不限，模板未列出需手动添加 |
+| `server.api.speedTestPerMinute`          |  —   | 6                                        | 带宽测速限流：同一 IP 每分钟最多测速次数，`0` 为不限           |
+| `server.api.clientInfoPerMinute`         |  —   | 60                                       | 埋点上报限流（`client-info`）：同一 IP 每分钟最多次数，`0` 为不限 |
+| `server.api.clientInfoMaxBytes`          |  —   | 16384                                    | 单条埋点请求体上限（字节），超限直接 `413` 且不落日志           |
+| `server.speedTest.urls`                  |  —   | 空                                        | 测速源（逗号分隔的静态大文件），留空用内置镜像：腾讯云 → 华为云 → 南大 → 阿里云 → Cloudflare；填直播流无效 |
+| `server.speedTest.threads`               |  —   | 4                                        | 测速并发连接数，1-8；多连接汇总才接近真实下行上限               |
+| `server.speedTest.bytes`                 |  —   | 10000000                                 | 单连接最多下载的字节数，总流量约「连接数 × 该值」               |
+| `server.speedTest.timeoutSec`            |  —   | 20                                       | 单次测速总超时（秒），到点按已下载数据估算                    |
+| `server.speedTest.highMbps`              |  —   | 8                                        | 推荐最高画质的阈值：每路可用带宽 ≥ 该值（Mbps）              |
+| `server.speedTest.middleMbps`            |  —   | 4                                        | 推荐中等画质的阈值：每路可用带宽 ≥ 该值（Mbps），再低按最低画质      |
 
 > 浏览器上下文清理策略已改为代码内置固定值（`isPageClear=false`、`updateContextCounts=50`），不再提供配置项。
 
@@ -689,21 +689,21 @@ refresh.health.stallTimeoutSec=180
 }
 ```
 
-| 字段 | 必填 | 说明 |
-| --- | :---: | --- |
-| `id` | ✅ | 直播间 ID，为空会抛出「直播ID不能为空」并跳过该文件 |
-| `name` | — | 昵称，程序停止监听时自动回写为实际昵称，可留空 |
-| `platform` | ✅ | 平台枚举：`DouYin` / `Bili` / `KuaiShou`，为空会导致该文件解析失败 |
-| `isAutoRecord` | — | 是否开播自动录制，默认 `false` |
-| `isEnable` | — | 是否启用，默认 `true`，置 `false` 则跳过该文件 |
-| `setting` | ✅ | 配置对象，缺失会导致该文件运行异常并被跳过 |
-| `setting.delayIntervalSec` | — | 该房间轮询间隔（秒）；不填沿用全局 |
-| `setting.isLoop` | — | 该房间下播后是否重新监听；不填沿用全局 |
-| `setting.openSubtitle` | — | 该房间是否记录弹幕（抖音）；不填沿用全局 |
-| `setting.convertFlvToMp4` | — | 该房间录制是否转 MP4；不填沿用全局 |
-| `setting.cookie` | — | 该房间单独使用的 Cookie，会按 `platform` 自动写入对应平台 |
-| `setting.xiZhiUrl` | — | 该房间单独的息知推送地址，默认只推直播通知；故障类是否也推由全局 `notice.xiZhi.types` 决定 |
-| `savePath` | — | 录制目录，程序停止时按昵称重命名目录并回写，一般无需手改 |
+| 字段                         |  必填  | 说明                                       |
+| -------------------------- | :--: | ---------------------------------------- |
+| `id`                       |  ✅   | 直播间 ID，为空会抛出「直播ID不能为空」并跳过该文件             |
+| `name`                     |  —   | 昵称，程序停止监听时自动回写为实际昵称，可留空                  |
+| `platform`                 |  ✅   | 平台枚举：`DouYin` / `Bili` / `KuaiShou`，为空会导致该文件解析失败 |
+| `isAutoRecord`             |  —   | 是否开播自动录制，默认 `false`                      |
+| `isEnable`                 |  —   | 是否启用，默认 `true`，置 `false` 则跳过该文件          |
+| `setting`                  |  ✅   | 配置对象，缺失会导致该文件运行异常并被跳过                    |
+| `setting.delayIntervalSec` |  —   | 该房间轮询间隔（秒）；不填沿用全局                        |
+| `setting.isLoop`           |  —   | 该房间下播后是否重新监听；不填沿用全局                      |
+| `setting.openSubtitle`     |  —   | 该房间是否记录弹幕（抖音）；不填沿用全局                     |
+| `setting.convertFlvToMp4`  |  —   | 该房间录制是否转 MP4；不填沿用全局                      |
+| `setting.cookie`           |  —   | 该房间单独使用的 Cookie，会按 `platform` 自动写入对应平台   |
+| `setting.xiZhiUrl`         |  —   | 该房间单独的息知推送地址，默认只推直播通知；故障类是否也推由全局 `notice.xiZhi.types` 决定 |
+| `savePath`                 |  —   | 录制目录，程序停止时按昵称重命名目录并回写，一般无需手改             |
 
 > 文件监听模式下程序会强制 `runMode=FILE`，房间文件中即使填了 `COMMAND` 也会被改回 `FILE`。
 
@@ -764,5 +764,5 @@ refresh.health.stallTimeoutSec=180
 
 - **作者**：ZhangHeng0805（星曦向荣）
 - **项目地址**：[Gitee 仓库](https://gitee.com/ZhangHeng0805/LiveMonitoringRecording) | [GitHub 仓库](https://github.com/ZhangHeng0805/LiveMonitoringRecording)
-- **演示视频**：[bilibili](https://www.bilibili.com/video/BV1JMhzzuE1G/) | [抖音](https://v.douyin.com/uPsZUQICC7w/)
+- **演示视频**：[bilibili](https://www.bilibili.com/video/BV1nPC4zqE8g/) | [抖音](https://www.douyin.com/video/7717946099394219314)
 - **交流 QQ 群**：573648936 ![573648936](image/4a074f80d4f2ed6935e084f768857458.jpg)

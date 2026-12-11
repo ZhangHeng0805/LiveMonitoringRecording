@@ -21,6 +21,7 @@ import okhttp3.ResponseBody;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * @author: ZhangHeng
@@ -44,13 +45,26 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
     private static final Object COOKIE_LOCK = new Object();
     private static volatile long cookieExpireAt = 0L;
 
-    /** 快手返回“请求频繁”后全局冷却，避免所有房间轮流继续触发风控 */
-    private static final long FREQUENT_COOLDOWN_MS = TimeUnit.MINUTES.toMillis(3);
+    /**
+     * 快手风控冷却：从 1 分钟起按次翻倍，最长 15 分钟。
+     * 快手现在对游客 SSR 页面直接返回 errorType「请求过快」，原来的 3 分钟固定冷却
+     * 既不识别这个文案（会每轮继续打页面），也不会在多次失败后真正退避。
+     */
+    private static final long RISK_BASE_COOLDOWN_MS = TimeUnit.MINUTES.toMillis(1);
+    private static final long RISK_MAX_COOLDOWN_MS = TimeUnit.MINUTES.toMillis(15);
+    private static final AtomicInteger riskStrike = new AtomicInteger(0);
     private static volatile long frequentCooldownUntil = 0L;
+    private static volatile String lastRiskReason = "";
 
     private static final UserAgentUtil ua = UserAgentUtil.create(true);
     private final HttpHeaderUtil headerUtil;
     private final KuaiShouSubtitleService subtitleService;
+
+    /** 日志节流：同一房间每 30 秒最多打印一次同样的失败，避免风控期刷屏 */
+    private static final long WARN_INTERVAL_MS = TimeUnit.SECONDS.toMillis(30);
+    private volatile long lastWarnAt = 0L;
+    /** 昵称是否只是用房间号占位：页面恢复后要能被真实昵称覆盖 */
+    private volatile boolean nicknameFallback = false;
 
 
     protected KuaiShouService(KuaiShouRoom room) {
@@ -78,35 +92,47 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
         }
     }
 
+    /** 是否配置了登录 Cookie：游客态快手会隐藏在线人数，也更容易被风控 */
+    public boolean hasLoginCookie() {
+        return StrUtil.isNotBlank(room.getCookie());
+    }
+
     public static void main(String[] args) {
 //        KuaiShouRoom room = new KuaiShouRoom("liujian0627");
         KuaiShouRoom room = new KuaiShouRoom("KPL704668133");
 //        KuaiShouRoom room = new KuaiShouRoom("3xg62wetq66kquy");
         KuaiShouService service = new KuaiShouService(room);
-        String cookieStr1 = service.cookieStr;
-
         service.getRoomData(false);
-        System.out.println(cookieStr1);
         System.out.println(JSONUtil.parseObj(room).toStringPretty());
-
-
-
     }
 
     @Override
     protected boolean refresh(boolean force) {
         long now = System.currentTimeMillis();
         if (now < frequentCooldownUntil) {
-            // 快手已经提示请求频繁，冷却期内直接跳过网络请求；状态保持上一次结果
+            // 快手已经提示请求频繁/请求过快，冷却期内直接跳过网络请求；状态保持上一次结果
             long remainSec = TimeUnit.MILLISECONDS.toSeconds(frequentCooldownUntil - now);
             log.debug("快手请求冷却中，跳过本轮刷新，剩余 {} 秒", remainSec);
-            markRefreshFailure("快手接口提示请求频繁，处于风控冷却（剩余 " + remainSec + " 秒）");
+            markRefreshFailure("快手风控冷却中（" + (StrUtil.isBlank(lastRiskReason) ? "请求过快" : lastRiskReason)
+                    + "，剩余 " + remainSec + " 秒）");
+            ensureFallbackNickname();
             return false;
         }
         try {
-            return initRoom(getData(), force);
+            boolean ok = initRoom(getData(), force);
+            if (ok) {
+                // 拿到正常数据就重置风控累计次数，下一次被拦重新从 1 分钟开始
+                resetRiskControl();
+            }
+            return ok;
+        } catch (RuntimeException e) {
+            log.warn("快手refresh错误，{}", ThrowableUtil.getAllCauseMessage(e));
+            // 首次请求就被 HTTP 403/429 拦掉时，昵称永远为空会让 MonitorMain 判定初始化失败退出监听
+            ensureFallbackNickname();
+            throw e;
         } catch (Exception e) {
             log.error("快手refresh错误，{}", ThrowableUtil.getAllCauseMessage(e));
+            ensureFallbackNickname();
             throw new RuntimeException(e);
         } finally {
             if (refreshCounter.get() % 10 == 0) {
@@ -201,7 +227,7 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
         headerUtil.removeCookie();
         try (Response response = OkHttpUtil.getResponse(Room.Platform.KuaiShou.getMainUrl(), headerUtil.getHeaders())) {
             if (response.code() == 429 || response.code() == 403) {
-                enterFrequentCooldown();
+                enterFrequentCooldown("刷新游客Cookie HTTP " + response.code());
             }
             return OkHttpUtil.parseResponseCookie(response);
         } catch (Exception e) {
@@ -224,18 +250,42 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
         }
     }
 
-    private void enterFrequentCooldown() {
-        long until = System.currentTimeMillis() + FREQUENT_COOLDOWN_MS;
+    private void enterFrequentCooldown(String reason) {
+        int strike = riskStrike.incrementAndGet();
+        long cooldown = RISK_BASE_COOLDOWN_MS << Math.min(strike - 1, 4);
+        if (cooldown > RISK_MAX_COOLDOWN_MS) {
+            cooldown = RISK_MAX_COOLDOWN_MS;
+        }
+        long until = System.currentTimeMillis() + cooldown;
         if (until > frequentCooldownUntil) {
             frequentCooldownUntil = until;
-            log.warn("快手提示请求频繁，全局暂停请求 {} 秒", TimeUnit.MILLISECONDS.toSeconds(FREQUENT_COOLDOWN_MS));
         }
+        lastRiskReason = StrUtil.blankToDefault(reason, "请求过快");
+        log.warn("快手触发风控（{}），全局暂停请求 {} 秒（连续第 {} 次）",
+                lastRiskReason, TimeUnit.MILLISECONDS.toSeconds(cooldown), strike);
+    }
+
+    /** 一次成功刷新后清零风控计数，让后续偶发拦截从最短冷却重新开始 */
+    private void resetRiskControl() {
+        if (riskStrike.getAndSet(0) > 0) {
+            log.info("快手已恢复正常，风控冷却清零");
+        }
+        frequentCooldownUntil = 0L;
+        lastRiskReason = "";
     }
 
     static boolean isFrequentCooldown() {
         return System.currentTimeMillis() < frequentCooldownUntil;
     }
 
+    static long getCooldownRemainMs() {
+        return Math.max(0L, frequentCooldownUntil - System.currentTimeMillis());
+    }
+
+    /**
+     * 快手风控文案识别：除了「请求频繁」，现在游客页面会直接返回
+     * errorType=2「请求过快，请稍后重试」，老代码没有这个词，导致永远不进冷却。
+     */
     private static boolean looksLikeFrequentRequest(String text) {
         if (StrUtil.isBlank(text)) {
             return false;
@@ -245,10 +295,16 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
                 || text.contains("访问频繁")
                 || text.contains("操作频繁")
                 || text.contains("请求过于频繁")
+                || text.contains("请求过快")
+                || text.contains("请稍后重试")
                 || text.contains("稍后再试")
+                || text.contains("滑块")
+                || text.contains("验证码")
                 || lower.contains("too many requests")
                 || lower.contains("rate limit")
-                || lower.contains("captcha");
+                || lower.contains("captcha")
+                || lower.contains("400002")
+                || lower.contains("\"result\":2");
     }
 
     private JSONObject getData() {
@@ -259,19 +315,21 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
             ResponseBody body = response.body();
             String html = body == null ? "" : body.string();
             if (code == 429 || code == 403) {
-                enterFrequentCooldown();
-                throw new RuntimeException("快手接口返回 " + code);
+                enterFrequentCooldown("页面 HTTP " + code);
+                throw new IllegalStateException("快手页面返回 " + code);
             }
             String initialState = InitialStateExtractor.extractInitialState(html);
             if (StrUtil.isBlank(initialState)) {
                 if (looksLikeFrequentRequest(html)) {
-                    enterFrequentCooldown();
-                    throw new RuntimeException("快手返回请求频繁提示");
+                    enterFrequentCooldown("页面提示请求过快");
+                    throw new IllegalStateException("快手返回请求频繁提示");
                 }
-                log.warn("[{}]获取body异常：{}", code, html);
+                warnThrottled("获取body异常：HTTP {}，页面片段：{}", code, brief(html, 200));
                 return new JSONObject("{}");
             }
             return new JSONObject(initialState);
+        } catch (RuntimeException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("getData", e);
         }
@@ -279,55 +337,140 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
 
     private boolean initRoom(JSONObject jsonObject, boolean isStream) {
         if (jsonObject == null || jsonObject.isEmpty()) {
-            log.warn("获取的JsonObject为空");
+            warnThrottled("获取的JsonObject为空");
+            ensureFallbackNickname();
             return false;
         }
-        JSONObject playList = jsonObject.getJSONObject("liveroom").getJSONArray("playList").getJSONObject(0);
+        JSONObject liveRoom = jsonObject.getJSONObject("liveroom");
+        if (liveRoom == null) {
+            warnThrottled("快手页面缺少 liveroom 节点");
+            ensureFallbackNickname();
+            return false;
+        }
+        JSONArray playList = liveRoom.getJSONArray("playList");
+        if (playList == null || playList.isEmpty()) {
+            warnThrottled("快手页面 playList 为空");
+            ensureFallbackNickname();
+            return false;
+        }
+        JSONObject play = playList.getJSONObject(0);
+        if (play == null) {
+            warnThrottled("快手页面 playList[0] 为空");
+            ensureFallbackNickname();
+            return false;
+        }
 
-        if (!playList.isNull("errorType")) {
-            String error = playList.getJSONObject("errorType").toString();
-            log.warn("接口异常：" + error);
-            if (looksLikeFrequentRequest(error)) {
-                enterFrequentCooldown();
+        if (play.get("errorType") != null) {
+            JSONObject error = play.getJSONObject("errorType");
+            int type = error == null ? 0 : error.getInt("type", 0);
+            String title = error == null ? "" : StrUtil.blankToDefault(error.getStr("title"), "");
+            String content = error == null ? "" : StrUtil.blankToDefault(error.getStr("content"), "");
+            String detail = (title + " " + content).trim();
+            log.warn("快手接口返回异常[type={}]：{}", type, detail);
+            markRefreshFailure("快手接口异常[type=" + type + "]：" + detail);
+            // 快手未登录游客现在大量返回 type=2「请求过快」，必须按风控处理
+            if (type == 2 || type == 400002 || looksLikeFrequentRequest(detail)
+                    || looksLikeFrequentRequest(String.valueOf(play.get("errorType")))) {
+                enterFrequentCooldown("errorType=" + type + " " + title);
             }
+            ensureFallbackNickname();
             return false;
         }
-        if (playList.getBool("isLiving") != null) {
-            room.setLiving(playList.getBool("isLiving"));
+
+        Boolean living = play.getBool("isLiving");
+        if (living != null) {
+            boolean wasLiving = room.isLiving();
+            room.setLiving(living);
+            if (!living) {
+                // 下播后旧播放地址已经失效，必须清掉，否则下一场会拿过期地址直接开录
+                room.setStreams(null);
+            } else if (!wasLiving) {
+                // 新一场开播：上一场的流地址/标题/开播时间/在线峰值都不能沿用
+                room.setStreams(null);
+                room.setStartTime(null);
+                room.setTitle(null);
+                room.setCover(null);
+                room.setLiveStreamId(null);
+                room.setUserCountStr(null);
+                room.setOnlineCount(null);
+                room.setMaxOnlineCount(null);
+            }
         }
-        JSONObject author = playList.getJSONObject("author");
-        if (room.getNickname() == null) {
-            room.setNickname(author.getStr("name"));
+
+        JSONObject author = play.getJSONObject("author");
+        if (author != null) {
+            String name = author.getStr("name");
+            if (StrUtil.isNotBlank(name) && (StrUtil.isBlank(room.getNickname()) || nicknameFallback)) {
+                room.setNickname(name);
+                nicknameFallback = false;
+                log.info("快手直播间昵称已更新：{}", name);
+            }
+            if (StrUtil.isBlank(room.getAvatar())) {
+                String avatar = author.getStr("avatar");
+                if (StrUtil.isNotBlank(avatar)) {
+                    room.setAvatar(UnicodeUtil.toString(avatar));
+                }
+            }
         }
-        if (room.getAvatar() == null) {
-            room.setAvatar(UnicodeUtil.toString(author.getStr("avatar")));
+
+        JSONObject liveStream = play.getJSONObject("liveStream");
+        if (liveStream != null && StrUtil.isNotBlank(liveStream.getStr("id"))) {
+            String streamId = liveStream.getStr("id");
+            String oldStreamId = room.getLiveStreamId();
+            // 极速下播再开播时可能没观察到 isLiving=false，靠 liveStreamId 变化识别换场
+            if (StrUtil.isNotBlank(oldStreamId) && !oldStreamId.equals(streamId)) {
+                room.setStreams(null);
+                room.setStartTime(null);
+                room.setTitle(null);
+                room.setCover(null);
+                room.setUserCountStr(null);
+                room.setOnlineCount(null);
+                room.setMaxOnlineCount(null);
+                log.info("快手直播流已切换（{} -> {}），重置本场数据：{}", oldStreamId, streamId, room.getNickname());
+            }
+            room.setLiveStreamId(streamId);
         }
-        JSONObject liveStream = playList.getJSONObject("liveStream");
-        if (liveStream != null) {
-            room.setLiveStreamId(liveStream.getStr("id"));
-        }
+
         if (room.isLiving()) {
-            if (room.getTitle() == null) {
-                String title = author.getStr("description").replaceAll("[\\n\\r]", "");
-                title = title.length() > 100 ? title.substring(0, 100) + "..." : title;
-                room.setTitle(title);
+            if (author != null) {
+                if (StrUtil.isBlank(room.getTitle())) {
+                    String description = author.getStr("description");
+                    if (description != null) {
+                        String title = description.replaceAll("[\\n\\r]", "");
+                        title = title.length() > 100 ? title.substring(0, 100) + "..." : title;
+                        room.setTitle(title);
+                    }
+                }
+                if (room.getStartTime() == null) {
+                    Long timestamp = author.getLong("timestamp");
+                    if (timestamp != null && timestamp > 0) {
+                        room.setStartTime(new Date(timestamp));
+                    }
+                }
+                if (room.getCover() == null && liveStream != null) {
+                    String poster = liveStream.getStr("poster");
+                    if (StrUtil.isNotBlank(poster)) {
+                        room.setCover(UnicodeUtil.toString(poster));
+                    }
+                }
+                JSONObject counts = author.getJSONObject("counts");
+                if (counts != null) {
+                    room.setFollowers(counts.getStr("fan"));
+                    room.setLikeCount(counts.getStr("liked"));
+                }
             }
-            if (room.isLiving() && room.getStartTime() == null) {
-                room.setStartTime(new Date(author.getLong("timestamp")));
-            }
-
-            if (room.getCover() == null && liveStream != null) {
-                room.setCover(UnicodeUtil.toString(liveStream.getStr("poster")));
-            }
-            JSONObject counts = author.getJSONObject("counts");
-            room.setFollowers(counts.getStr("fan"));
-            room.setLikeCount(counts.getStr("liked"));
 
             if (room.getStreams() != null && !isStream) {
                 return true;
             }
             if (liveStream != null) {
-                initStream(liveStream.getJSONObject("playUrls").getJSONObject("h264"));
+                JSONObject playUrls = liveStream.getJSONObject("playUrls");
+                JSONObject h264 = playUrls == null ? null : playUrls.getJSONObject("h264");
+                if (h264 != null) {
+                    initStream(h264);
+                } else {
+                    warnThrottled("快手直播流缺少 h264 播放地址");
+                }
             }
         }
         return true;
@@ -346,8 +489,9 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
         Map<String, String> headers = new HashMap<>(headerUtil.getHeaders());
         headers.put("Accept", "application/json, text/plain, */*");
         headers.put("Content-Type", "application/json");
-        headers.put("Referer", room.getRoomUrl());
-        headers.put("Origin", Room.Platform.KuaiShou.getMainUrl());
+        headers.put("Referer", "https://live.kuaishou.com/u/" + room.getId());
+        // recall 走 live.kuaishou.com，Origin 必须和接口域名一致；用 live.kuaishou.cn 会被当成跨域请求
+        headers.put("Origin", "https://live.kuaishou.com");
         JSONObject body = new JSONObject();
         body.set("liveStreamId", liveStreamId);
         body.set("feedTypeCursorMap", cursorMap == null ? new JSONObject().set("1", 0).set("2", 0) : cursorMap);
@@ -360,22 +504,26 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
             JSONObject json = JSONUtil.parseObj(text);
             JSONObject data = json.getJSONObject("data");
             if (data == null) {
+                if (looksLikeFrequentRequest(text)) {
+                    enterRecallCooldown();
+                }
+                warnThrottled("快手 recall 返回异常：{}", brief(text, 200));
                 return null;
             }
-            int result = data.getInt("result", 0);
+            int result = data.getInt("result", -1);
             if (result != 1) {
-                if (looksLikeFrequentRequest(text) || result == 2) {
+                if (result == 2 || looksLikeFrequentRequest(text)) {
                     // recall 的 result=2 表示请求过快；短冷却，避免每个房间继续打
                     enterRecallCooldown();
                 }
-                log.warn("快手 recall 返回异常：{}", text.length() > 200 ? text.substring(0, 200) : text);
+                warnThrottled("快手 recall 返回异常(result={})：{}", result, brief(text, 200));
                 return null;
             }
             return data;
         } catch (IOException e) {
             String message = e.getMessage() == null ? "" : e.getMessage();
             if (message.contains("429") || message.contains("403")) {
-                enterFrequentCooldown();
+                enterFrequentCooldown("recall HTTP " + message);
             }
             throw e;
         }
@@ -397,12 +545,65 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
     }
 
     private void initStream(JSONObject jsonObject) {
-        JSONArray streams = jsonObject.getJSONObject("adaptationSet").getJSONArray("representation");
+        JSONObject adaptationSet = jsonObject.getJSONObject("adaptationSet");
+        if (adaptationSet == null) {
+            warnThrottled("快手直播流缺少 adaptationSet");
+            return;
+        }
+        JSONArray streams = adaptationSet.getJSONArray("representation");
+        if (streams == null || streams.isEmpty()) {
+            warnThrottled("快手直播流 representation 为空");
+            return;
+        }
         Map<String, String> streamMap = new LinkedHashMap<>();
         for (int i = streams.size() - 1; i >= 0; i--) {
             JSONObject stream = streams.getJSONObject(i);
-            streamMap.put(stream.getStr("name"), UnicodeUtil.toString(stream.getStr("url")));
+            if (stream == null) {
+                continue;
+            }
+            String name = stream.getStr("name");
+            String url = stream.getStr("url");
+            if (StrUtil.isNotBlank(name) && StrUtil.isNotBlank(url)) {
+                streamMap.put(name, UnicodeUtil.toString(url));
+            }
         }
-        room.setStreams(streamMap);
+        if (!streamMap.isEmpty()) {
+            room.setStreams(streamMap);
+        }
+    }
+
+    /** 同一房间的重复告警做节流，风控期不再每轮刷一条 */
+    private void warnThrottled(String pattern, Object... args) {
+        long now = System.currentTimeMillis();
+        if (now - lastWarnAt < WARN_INTERVAL_MS) {
+            return;
+        }
+        lastWarnAt = now;
+        log.warn(pattern, args);
+    }
+
+    /**
+     * 快手页面被风控时拿不到昵称，先用房间号占位，让监听能正常建立；
+     * 页面恢复后 initRoom 会用真实昵称覆盖（nicknameFallback）。
+     */
+    private void ensureFallbackNickname() {
+        if (StrUtil.isNotBlank(room.getNickname())) {
+            return;
+        }
+        String id = room.getId();
+        if (StrUtil.isBlank(id)) {
+            return;
+        }
+        room.setNickname(id);
+        nicknameFallback = true;
+        log.warn("快手页面暂不可用（风控/请求过快），先用房间号作为昵称，页面恢复后自动更新：{}", id);
+    }
+
+    private static String brief(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        String oneLine = text.replaceAll("[\\r\\n]+", " ").trim();
+        return oneLine.length() > max ? oneLine.substring(0, max) + "..." : oneLine;
     }
 }
