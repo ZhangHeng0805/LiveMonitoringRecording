@@ -88,6 +88,13 @@ public abstract class Room {
     //平台
     protected Platform platform;
 
+    /**
+     * 弹幕当前用的是哪种身份：{@code LOGIN} 用户账号、{@code GUEST} 游客，null 表示没连弹幕。
+     * 由平台自己的弹幕服务写入，面板据此显示「用户 / 游客」徽标。
+     */
+    @JmxAttribute(desc = "弹幕连接身份")
+    protected volatile String danmakuAccount;
+
     /** 统计快照键：当前在线人数 */
     public static final String STAT_ONLINE = "online";
     /** 统计快照键：本场最高在线人数 */
@@ -297,5 +304,6 @@ public abstract class Room {
         setTitle(null);
         setNickname(null);
         setLiving(false);
+        setDanmakuAccount(null);
     }
 }

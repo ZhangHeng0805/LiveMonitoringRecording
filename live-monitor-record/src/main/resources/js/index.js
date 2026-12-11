@@ -144,6 +144,13 @@ function createRecordHtml(item) {
     const recordPending = !isRecord && (!!recorder.pending || !!item.recordPending);
     const subtitleSupported = item.subtitleSupported !== undefined ? !!item.subtitleSupported : (item.room && (item.room.platform === "DouYin" || item.room.platform === "Bili"));
     const subtitleOn = subtitleSupported && !!item.isOpenSubtitle;
+    // 弹幕当前是哪个身份连的：抖音同账号只能进一个直播间，抢不到账号的房间会退化成游客
+    const accountMode = (item.room && item.room.danmakuAccount) || "";
+    const accountBadge = subtitleOn && accountMode
+        ? `<span class="lml-badge ${accountMode === "GUEST" ? "is-guest" : "is-account"}" title="${accountMode === "GUEST" ? "该账号正在其它直播间使用登录态，本房间以游客身份接收弹幕（无礼物/进场数据）" : "以登录账号接收弹幕，礼物、进场数据完整"}">
+                                    <i class="fa ${accountMode === "GUEST" ? "fa-user-secret" : "fa-user"}"></i>${accountMode === "GUEST" ? "游客" : "用户"}
+                                </span>`
+        : "";
     return `<div class="lml-record-head">
                                 <span class="lml-record-name">
                                     <i class="fa fa-film"></i>录制状态: ${isRecord ? escapeHtml(recorder.definition || "-") : (recordPending ? "启动中" : "未开启录制")}
@@ -154,6 +161,7 @@ function createRecordHtml(item) {
                                 ${subtitleSupported ? `<span class="lml-badge ${subtitleOn ? "is-recording" : "is-offline"}">
                                     <i class="fa fa-commenting"></i>弹幕${subtitleOn ? "已开启" : "未开启"}
                                 </span>` : ""}
+                                ${accountBadge}
                             </div>
                             ${isRecord ? `<div class="lml-record-grid">
                                 ${infoItem("fa-clock-o", `<span class="record-time" data-lml="rec-field" data-idx="0">${escapeHtml(recordField(recorder.msg, 0))}</span>`)}
@@ -430,6 +438,7 @@ function buildRoomsSignature(list) {
             !!setting.isNotice,
             item.subtitleSupported !== undefined ? !!item.subtitleSupported : null,
             !!item.isOpenSubtitle,
+            room.danmakuAccount || "",
             !!recorder.isRecord,
             !!recorder.pending,
             !!item.recordPending,

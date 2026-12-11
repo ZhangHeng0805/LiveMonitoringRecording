@@ -1,5 +1,7 @@
 package cn.zhangheng.douyin.browser;
 
+import cn.zhangheng.browser.bean.BrowserAPI;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.exception.PlaywrightErrorInfo;
 import cn.zhangheng.browser.exception.PlaywrightExceptionParser;
 import cn.zhangheng.browser.factory.MyBrowser;
@@ -46,7 +48,9 @@ public class DouYinDataHandler {
     public DouYinDataHandler(DouYinRoom room) {
         this.room = room;
         this.api = new DouYinAPITools(Room.Platform.DouYin.getMainUrl());
-        this.browserKey = room.getRoomKey();
+        // 数据刷新一律用游客上下文：登录态只留给弹幕直连，
+        // 否则同账号多房间时，每个刷新页自带的弹幕连接会互相顶号
+        this.browserKey = guestKey(room);
         this.roomUrl = room.getRoomUrl();
     }
 
@@ -74,11 +78,42 @@ public class DouYinDataHandler {
     }
 
     /**
+     * 先按游客页抓一遍。游客页偶尔不主动发 enter 接口请求（拿不到拉流地址、录制就起不来），
+     * 这时再用登录态页兜底一次 —— 只在「还没有接口地址」「本账号当前没有直连弹幕」时做，
+     * 避免这个页面的弹幕连接把别的直播间正在用的账号顶掉。
+     */
+    private boolean browserRequest() {
+        boolean ok = doBrowserRequest(browserKey, false, forceRefreshBrowser);
+        if (forceRefreshBrowser) {
+            forceRefreshBrowser = false;
+        }
+        if (needLoginFallback()) {
+            log.info("游客页面未拿到直播间接口地址，改用登录态页面兜底一次：{}", room.getId());
+            ok = doBrowserRequest(loginWsKey(room), true, false) || ok;
+        }
+        return ok;
+    }
+
+    /**
+     * 要不要用登录态页面兜底：没接口地址 + 有登录 Cookie + 该账号当前没有直连弹幕
+     */
+    private boolean needLoginFallback() {
+        BrowserAPI api = room.getBrowserApi();
+        if (api != null && api.getDataUrl() != null) {
+            return false;
+        }
+        if (!isLoginCookie(room.getCookie())) {
+            return false;
+        }
+        return DouYinWsSession.isFree(DouYinWsSession.ownerOf(room));
+    }
+
+    /**
      * 浏览器负责校验页面是否被验证码拦截、补全房间信息、拿直播间 enter 请求的 URL/请求头，顺手捕获弹幕 wss。
      * 监听器必须在 navigate 之前挂上，否则目标请求/WebSocket 很可能已经在页面加载阶段发生，
      * waitForRequest/waitForWebSocket 再注册就只能干等到超时。
      */
-    private boolean browserRequest() {
+    private boolean doBrowserRequest(String browserKey, boolean useLogin, boolean forceRefreshBrowser) {
         long sta = System.currentTimeMillis();
         MyBrowser browser = PlaywrightBrowserFactory.getBrowser(browserKey, room.getSetting().getDelayIntervalSec() * 3000L, forceRefreshBrowser);
         Page page = null;
@@ -100,7 +135,7 @@ public class DouYinDataHandler {
         };
         try {
             page = browser.newPage(null);
-            setRoomCookie(room, browser);
+            setRoomCookie(room, browser, useLogin);
             // 先挂监听，再加载页面，避免漏掉最早的 enter 请求和弹幕 WebSocket
             page.onRequest(requestHandler);
             page.onWebSocket(webSocketHandler);
@@ -132,7 +167,8 @@ public class DouYinDataHandler {
                 }
             }
 
-            // 数据页已经建立了弹幕 WebSocket，直接缓存给弹幕线程，省掉第二次页面加载
+            // 数据页已经建立了弹幕 WebSocket，直接缓存给弹幕线程，省掉第二次页面加载。
+            // 游客页的 wss 只给游客态复用（弹幕线程会按是否有登录标记自行判断）
             if (room.isLiving() && targetWebSocket.get() != null) {
                 cacheWebcastWss(room, browser, page, targetWebSocket.get());
             }
@@ -155,10 +191,9 @@ public class DouYinDataHandler {
                 } catch (Exception ignored) {
                 }
             }
-            // 页面轮换出的 Cookie 收回平台主 Cookie 池，供其它直播间复用
-            PlaywrightBrowserFactory.syncCookie(room.getRoomKey());
+            // 游客上下文不回写 Cookie（平台池只收登录态）；登录态兜底页会把轮换值收回池里
+            PlaywrightBrowserFactory.syncCookie(browserKey);
             browser.closePage(page);
-            if (forceRefreshBrowser) forceRefreshBrowser = false;
             if (browser.getContent().getPageCount() % 50 == 0) {
                 forceRefreshBrowser = true;
                 isUseApi = true;

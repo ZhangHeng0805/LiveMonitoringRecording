@@ -48,6 +48,39 @@ public class DouYinBrowserUtil {
      */
     public static final long WEBCAST_WSS_CACHE_MS = 5 * 60_000L;
 
+    /**
+     * Cookie 是否带<b>真正的账号登录态</b>。
+     * <p>
+     * 不能直接用 {@code CookiePlatform.hasLoginMark}：抖音的 ttwid 也算登录标记（回写时需要它），
+     * 但只有 ttwid 的游客 Cookie 同样会命中，那样会把游客误判成登录态。
+     * 这里按账号键（sessionid / sessionid_ss / sid_tt）判断。
+     */
+    public static boolean isLoginCookie(String cookie) {
+        return CookiePlatform.DouYin.accountId(cookie) != null;
+    }
+
+    /**
+     * 游客上下文的 key 前缀。
+     * <p>
+     * 故意不写成 {@code DouYin-guest-xxx}：{@code CookiePlatform.ofKey} 只取第一个 '-' 之前的部分，
+     * 那样仍会被当成抖音、仍然注入登录 Cookie。用独立前缀让工厂/回写环节直接认不出来，
+     * 这个上下文就永远是干净的游客态。
+     */
+    public static final String GUEST_KEY_PREFIX = "GuestDouYin-";
+
+    /** 直播数据刷新 / 游客弹幕用的浏览器上下文 key：每个房间一份，互不共享设备指纹 */
+    public static String guestKey(DouYinRoom room) {
+        return GUEST_KEY_PREFIX + room.getRoomKey();
+    }
+
+    /**
+     * 弹幕直连用的登录态上下文 key：按账号分，同账号所有房间共用一个（由单账号闸门保证同一时刻只有一个在用）。
+     */
+    public static String loginWsKey(DouYinRoom room) {
+        String cookie = room == null ? null : room.getCookie();
+        String account = CookiePlatform.DouYin.accountId(cookie);
+        return "DouYin-ws-" + (StrUtil.isNotBlank(account) ? account : "default");
+    }
 
     /**
      * 注入房间 Cookie。
@@ -56,8 +89,14 @@ public class DouYinBrowserUtil {
      * 页面轮换出的新 ttwid/msToken 永远出不去，换直播间就失效。现在统一走 {@link CookieJar}：
      * 房间配了 Cookie 用房间的，没配就从平台主 Cookie 池派生（工厂建上下文时已注入，这里做二次兜底），
      * 且允许在 Cookie 过期后用池里的新版本覆盖。
+     *
+     * @param useLogin false 表示游客页（直播数据刷新）：不注入任何登录态，
+     *                 让平台只看到一台匿名浏览器，同账号多房间才不会因为页面自带的弹幕连接互相顶号
      */
-    public static void setRoomCookie(DouYinRoom room, MyBrowser myBrowser) {
+    public static void setRoomCookie(DouYinRoom room, MyBrowser myBrowser, boolean useLogin) {
+        if (!useLogin) {
+            return;
+        }
         try {
             String roomCookie = room.getCookie();
             // 房间 Cookie 其实就是池里那份时（initSetting 从池里兜底来的），按池处理，才允许回写轮换值

@@ -14,8 +14,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * 抖音的弹幕 WebSocket 与登录态是一对一的：同一个账号在第二个直播间连上弹幕，
  * 前一个直播间的连接会被服务端踢掉（表现为莫名其妙断流、消息不再推送），
- * 两个房间都拿不到完整弹幕。所以这里做进程级串行：<b>同一账号同一时刻只允许一个房间持有弹幕会话</b>，
- * 其它房间排队等待，持有者下播/断开后按先来后到接管。
+ * 两个房间都拿不到完整弹幕。所以这里做进程级串行：<b>同一账号同一时刻只允许一个房间用登录态连弹幕</b>。
+ * <p>
+ * 抢不到的房间不排队等，而是直接用<b>游客 Cookie</b> 连（游客身份不绑定账号，不会互相踢），
+ * 面板上会标出当前是「用户」还是「游客」；等持有者断开、账号空闲后，游客房间会自动升级回登录态。
  * <p>
  * 另外，每个房间的 wss 都必须用<b>自己上下文</b>的 Cookie 快照（{@code DouYinBrowserUtil.buildWebcastWss}
  * 取的是本房间 page.context().cookies()），不能把 A 房间的 Cookie 拿去连 B 房间的 ws——
@@ -32,8 +34,14 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 public final class DouYinWsSession {
 
-    /** 无心跳续约时的租约时长：健康检查会定期续约，超过这个时间视为持有者已失效 */
-    private static final long LEASE_TTL_MS = 3 * 60_000L;
+    /**
+     * 无续约时的租约时长。
+     * <p>
+     * 健康检查（默认 60 秒一轮）会续约，所以正常在线时永远不会过期；
+     * 这个值只用来兜住「持有者崩了没交还」的情况。不能太短：健康检查被关掉时，
+     * 游客房间不应该在几分钟内就判定对方已死、抢走一个其实还连着的会话（抢了就是互踢）。
+     */
+    private static final long LEASE_TTL_MS = 10 * 60_000L;
 
     private static final Map<String, Holder> HOLDERS = new ConcurrentHashMap<>();
 
@@ -133,6 +141,18 @@ public final class DouYinWsSession {
     public static String holder(String owner) {
         Holder holder = StrUtil.isBlank(owner) ? null : HOLDERS.get(owner);
         return holder == null ? null : holder.roomKey;
+    }
+
+    /**
+     * 会话是否空闲：没人持有，或持有者的租约已经过期（对方崩了没来得及交还）。
+     * 只用于「游客态能否升级成登录态」的判断，不做占位。
+     */
+    public static boolean isFree(String owner) {
+        if (StrUtil.isBlank(owner)) {
+            return true;
+        }
+        Holder holder = HOLDERS.get(owner);
+        return holder == null || System.currentTimeMillis() - holder.lastActiveAt > LEASE_TTL_MS;
     }
 
     private static String valueOf(String cookieStr, String name) {

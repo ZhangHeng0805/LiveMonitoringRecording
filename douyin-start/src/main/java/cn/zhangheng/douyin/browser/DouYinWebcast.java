@@ -3,6 +3,7 @@ package cn.zhangheng.douyin.browser;
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.browser.exception.PlaywrightErrorInfo;
 import cn.zhangheng.browser.exception.PlaywrightExceptionParser;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.factory.MyBrowser;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.browser.util.BrowserUtil;
@@ -41,6 +42,8 @@ import static cn.zhangheng.douyin.browser.DouYinBrowserUtil.*;
 @Slf4j
 public class DouYinWebcast {
     public static final String TARGET_WSS = ".douyin.com/webcast/im/push/v2/";
+    /** 游客态多久尝试一次升级回登录态（账号空闲时） */
+    private static final long UPGRADE_RETRY_MS = 60_000L;
     private final DouYinRoom room;
     @Getter
     private volatile boolean isRunning = false;
@@ -52,9 +55,27 @@ public class DouYinWebcast {
     private final AtomicInteger generation = new AtomicInteger();
     /** 本房间用哪个账号连弹幕（单账号独占闸门的 key） */
     private volatile String sessionOwner;
-    /** 是否在排队等其它直播间让出同账号的弹幕会话 */
+    /** 本次连接用的身份：LOGIN=用户账号，GUEST=游客 */
     @Getter
-    private volatile boolean waitingSession = false;
+    private volatile AccountMode accountMode = null;
+    private volatile long lastUpgradeAttemptMs = 0L;
+
+    /**
+     * 弹幕连接身份：抖音同账号同时只能进一个直播间，抢不到账号的房间退化为游客，
+     * 面板上显示当前是哪种，避免用户以为礼物/进场数据丢了是 bug。
+     */
+    public enum AccountMode {
+        LOGIN("用户"), GUEST("游客");
+        private final String label;
+
+        AccountMode(String label) {
+            this.label = label;
+        }
+
+        public String getLabel() {
+            return label;
+        }
+    }
 
 
     public DouYinWebcast(DouYinRoom room) {
@@ -176,26 +197,36 @@ public class DouYinWebcast {
         final int generation = this.generation.incrementAndGet();
         isRunning = true;
         this.webcastThread = new Thread(() -> {
-            // 抖音同一账号同时只能在一个直播间有弹幕连接，先抢会话，抢不到就排队等
+            // 抖音同一账号同时只能在一个直播间有弹幕连接：抢到账号就用登录态，
+            // 抢不到（别的直播间正占着）就直接用游客 Cookie 连，不排队、不空转
             String owner = DouYinWsSession.ownerOf(room);
             sessionOwner = owner;
-            try {
-                if (!awaitSession(owner, generation)) {
-                    return;
+            boolean hasLogin = isLoginCookie(room.getCookie());
+            boolean login = hasLogin && DouYinWsSession.tryAcquire(owner, room.getRoomKey());
+            accountMode = login ? AccountMode.LOGIN : AccountMode.GUEST;
+            room.setDanmakuAccount(accountMode.name());
+            if (!login) {
+                if (hasLogin) {
+                    log.warn("同账号已在直播间[{}]建立弹幕连接，本直播间[{}]改用游客身份连接弹幕（无礼物/进场数据，对方断开后会自动升级）",
+                            DouYinWsSession.holder(owner), room.getId());
+                } else {
+                    log.info("直播间[{}]未配置可用登录 Cookie，弹幕使用游客身份连接", room.getId());
                 }
-                WebSocketModel wss = getWss(room);
+            }
+            try {
+                WebSocketModel wss = getWss(room, login);
                 if (room.isLiving()) {
                     int tryCount = 0;
                     while (isRunning && !wss.isUse() && tryCount++ < 5) {
                         log.debug("获取直播弹幕wss重试{}次。。。", tryCount);
-                        wss = getWss(room);
+                        wss = getWss(room, login);
                     }
                     if (wss.isUse()) {
                         room.setSubtitleRunning(true);
                         socket = new DouYinWebSocket();
                         socket.setMessageListener(messageListener);
                         socket.setSocketListener(socketListener);
-                        log.info((room.getNickname() + " 直播间已开启！弹幕连接中。。。"));
+                        log.info("{} 直播间已开启！弹幕连接中。。。（{}）", room.getNickname(), accountMode.getLabel());
                         socket.connect(wss);
                     } else {
                         log.warn("获取直播弹幕wss重试{}次,仍然获取失败！", tryCount);
@@ -204,9 +235,12 @@ public class DouYinWebcast {
             } finally {
                 // 只有「当前这一代」才交还会话：重连时旧线程晚退出，不能把新线程刚拿到的会话放掉
                 if (this.generation.get() == generation) {
-                    DouYinWsSession.release(owner, room.getRoomKey());
-                    waitingSession = false;
+                    if (login) {
+                        DouYinWsSession.release(owner, room.getRoomKey());
+                    }
                     room.setSubtitleRunning(false);
+                    room.setDanmakuAccount(null);
+                    accountMode = null;
                     isRunning = false;
                 }
                 log.debug("直播弹幕结束！");
@@ -217,34 +251,31 @@ public class DouYinWebcast {
     }
 
     /**
-     * 抢同账号的弹幕会话：抢不到就每 10 秒重试一次，持有者下播/断开会立刻让出。
-     * 排队期间直播状态刷新与录制完全不受影响，只是没有弹幕。
-     *
-     * @return true 表示拿到会话，可以继续连；false 表示被 stop 打断
+     * 游客态的房间在账号空闲后自动升级回登录态（拿回礼物/进场数据）。
+     * 由健康检查周期调用，本身只做判断并异步重连，不阻塞调用线程。
      */
-    private boolean awaitSession(String owner, int generation) {
-        while (isRunning && this.generation.get() == generation) {
-            if (DouYinWsSession.tryAcquire(owner, room.getRoomKey())) {
-                if (waitingSession) {
-                    log.info("同账号的弹幕会话已轮到本直播间[{}]，开始连接", room.getId());
-                }
-                waitingSession = false;
-                return true;
-            }
-            if (!waitingSession) {
-                waitingSession = true;
-                log.warn("同账号已在直播间[{}]建立弹幕连接，本直播间[{}]弹幕排队等待（抖音限制单账号同时只能进一个直播间，录制与在线人数不受影响）",
-                        DouYinWsSession.holder(owner), room.getId());
-            }
-            try {
-                Thread.sleep(10_000L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
+    public void tryUpgradeToLogin() {
+        if (!isRunning || accountMode != AccountMode.GUEST) {
+            return;
         }
-        waitingSession = false;
-        return false;
+        if (!isLoginCookie(room.getCookie())) {
+            // 本来就没有登录态，重复重连没有意义
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastUpgradeAttemptMs < UPGRADE_RETRY_MS) {
+            return;
+        }
+        if (!DouYinWsSession.isFree(sessionOwner)) {
+            return;
+        }
+        lastUpgradeAttemptMs = now;
+        Thread thread = new Thread(() -> {
+            log.info("同账号的弹幕会话已空闲，直播间[{}]从游客切换回登录账号", room.getId());
+            forceReconnect();
+        }, room.getNickname() + "-弹幕升级");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     public void setMessageListener(MessageListener messageListener) {
@@ -270,6 +301,8 @@ public class DouYinWebcast {
         generation.incrementAndGet();
         isRunning = false;
         room.setSubtitleRunning(false);
+        accountMode = null;
+        room.setDanmakuAccount(null);
         DouYinWebSocket s = socket;
         if (s != null) {
             s.close();
@@ -280,10 +313,9 @@ public class DouYinWebcast {
             thread.interrupt();
         }
         if (releaseSession) {
-            // 主动让出会话，排队中的直播间不用等租约过期
+            // 主动让出会话，账号空闲后其它房间能立刻升级成登录态
             DouYinWsSession.release(sessionOwner, room.getRoomKey());
         }
-        waitingSession = false;
     }
 
     /**
@@ -329,18 +361,29 @@ public class DouYinWebcast {
         }
     }
 
-    public static WebSocketModel getWss(DouYinRoom room) {
-        // 数据刷新阶段已经抓过 wss 时直接复用，不再为弹幕线程重新打开一次直播页
+    /**
+     * 抓弹幕 wss。
+     * <p>
+     * 登录态和游客态用的是两套浏览器上下文：
+     * <ul>
+     *   <li>登录态：按账号共用一个上下文（{@code DouYin-ws-<账号>}），由单账号闸门保证同一时刻只有一个房间在打开它；</li>
+     *   <li>游客态：用本房间自己的游客上下文，或直接复用数据刷新页已经抓到的那条（数据页本身就是游客）。</li>
+     * </ul>
+     */
+    public static WebSocketModel getWss(DouYinRoom room, boolean login) {
+        // 数据刷新阶段缓存的 wss 来自游客页，只有游客态能直接用
         WebSocketModel cached = getCachedWebcastWss(room);
-        if (cached != null) {
+        if (cached != null && (!login || isLoginCookie(cached.getCookie()))) {
             log.debug("{} 复用数据页缓存的弹幕 wss，跳过页面加载", room.getId());
             return cached;
         }
-        WebSocketModel wss = browserGetWssUrl1(room);
-        return wss;
+        if (login) {
+            return browserGetWssUrl1(room, loginWsKey(room), true);
+        }
+        return browserGetWssUrl1(room, guestKey(room), false);
     }
 
-    private static WebSocketModel browserGetWssUrl1(DouYinRoom room) {
+    private static WebSocketModel browserGetWssUrl1(DouYinRoom room, String browserKey, boolean useLogin) {
         long sta = System.currentTimeMillis();
         String roomUrl = room.getRoomUrl();
         WebSocketModel wss = new WebSocketModel();
@@ -348,7 +391,7 @@ public class DouYinWebcast {
             log.error("直播间URL为空，无法发起请求");
             return wss;
         }
-        MyBrowser myBrowser = PlaywrightBrowserFactory.getBrowser(room.getRoomKey(), room.getSetting().getDelayIntervalSec() * 3000L, false);
+        MyBrowser myBrowser = PlaywrightBrowserFactory.getBrowser(browserKey, room.getSetting().getDelayIntervalSec() * 3000L, false);
         Page page = null;
         AtomicReference<WebSocket> targetWebSocket = new AtomicReference<>();
         CountDownLatch webSocketLatch = new CountDownLatch(1);
@@ -360,7 +403,7 @@ public class DouYinWebcast {
         };
         try {
             page = myBrowser.newPage(null);
-            setRoomCookie(room, myBrowser);
+            setRoomCookie(room, myBrowser, useLogin);
             // 先挂 WebSocket 监听，再导航；否则连接通常已经建立，waitForWebSocket 只能等到超时
             page.onWebSocket(webSocketHandler);
             boolean navigated = BrowserUtil.navigatePage(room.getRoomUrl(), page, WaitUntilState.DOMCONTENTLOADED);
@@ -405,8 +448,8 @@ public class DouYinWebcast {
                 } catch (Exception ignored) {
                 }
             }
-            // 页面导航后被抖音轮换的 ttwid/msToken 收回平台主 Cookie 池，别的直播间才能复用同一份登录态
-            PlaywrightBrowserFactory.syncCookie(room.getRoomKey());
+            // 页面导航后被抖音轮换的 ttwid/msToken 收回平台主 Cookie 池（游客上下文不带平台前缀，自动跳过）
+            PlaywrightBrowserFactory.syncCookie(browserKey);
             myBrowser.closePage(page);
             log.debug("直播间[{}]获取弹幕 wss 耗时 {}ms", room.getId(), System.currentTimeMillis() - sta);
         }

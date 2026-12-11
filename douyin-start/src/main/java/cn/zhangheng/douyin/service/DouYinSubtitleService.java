@@ -191,19 +191,25 @@ public class DouYinSubtitleService {
         health.setConnected(connected);
         health.setConnectedSinceMs(w == null ? 0L : w.getConnectedSinceMs());
         health.setLastActiveMs(w == null ? 0L : w.getLastMessageMs());
+        String account = w == null ? null : accountLabel(w.getAccountMode());
         if (!expected && !running) {
             health.setState("未开启");
         } else if (connected) {
-            health.setState("已连接");
-        } else if (running && w.isWaitingSession()) {
-            // 抖音单账号同时只能进一个直播间，这里不是故障，是在排队
-            health.setState("排队等待（同账号已在其它直播间）");
+            health.setState(account == null ? "已连接" : "已连接（" + account + "）");
         } else if (running) {
-            health.setState("连接中");
+            health.setState(account == null ? "连接中" : "连接中（" + account + "）");
         } else {
             health.setState("连接已断开");
         }
+        // 游客态在账号空闲后自动切回登录态（拿回礼物/进场数据），判断很轻，真正的重连在后台线程
+        if (w != null) {
+            w.tryUpgradeToLogin();
+        }
         return health;
+    }
+
+    private static String accountLabel(DouYinWebcast.AccountMode mode) {
+        return mode == null ? null : mode.getLabel();
     }
 
     /**
