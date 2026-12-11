@@ -11,6 +11,7 @@ import cn.zhangheng.browser.header.BrowserHeader;
 import cn.zhangheng.browser.header.BrowserHeaderStore;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
+import cn.zhangheng.record.health.RiskControlMonitor;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import cn.zhangheng.record.service.RoomService;
 import cn.zhangheng.kuaishou.bean.KuaiShouRoom;
@@ -283,6 +284,9 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
         lastRiskReason = StrUtil.blankToDefault(reason, "请求过快");
         log.warn("快手触发风控（{}），全局暂停请求 {} 秒（连续第 {} 次）",
                 lastRiskReason, TimeUnit.MILLISECONDS.toSeconds(cooldown), strike);
+        // 纳入统一风控统计：快手有自己的全局冷却，这里只计数，让「验证码/空内容/风控文案」三类命中能一起看
+        RiskControlMonitor.record(room.getPlatform(), room.getRoomKey(),
+                RiskControlMonitor.Kind.RISK_TEXT, lastRiskReason);
     }
 
     /** 一次成功刷新后清零风控计数，让后续偶发拦截从最短冷却重新开始 */

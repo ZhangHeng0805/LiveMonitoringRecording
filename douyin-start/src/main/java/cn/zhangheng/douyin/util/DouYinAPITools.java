@@ -11,6 +11,7 @@ import cn.zhangheng.browser.header.BrowserHeader;
 import cn.zhangheng.browser.header.BrowserHeaderStore;
 import cn.zhangheng.douyin.browser.DouYinAccountPool;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.health.RiskControlMonitor;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import cn.zhangheng.record.util.HttpHeaderUtil;
 import com.zhangheng.util.ThrowableUtil;
@@ -148,10 +149,19 @@ public class DouYinAPITools {
      * 登录态重试一次。登录 Cookie 用得越少，账号被风控的概率越低，所以不做「全程登录态」。
      */
     public synchronized String fetchBody(String url) {
-        String body = doFetch(url, cookie);
+        return fetchBody(url, null);
+    }
+
+    /**
+     * @param roomKey 调用方房间 key，用于风控命中按房间统计；接口兜底/作品解析传 null 只计入全局
+     */
+    public synchronized String fetchBody(String url, String roomKey) {
+        String body = doFetch(url, cookie, roomKey);
         if (!blocked(body)) {
             return body;
         }
+        // 走到这里说明游客态已经被拦：先记一次命中，让风控统计能看见接口侧的拦截
+        RiskControlMonitor.record(Room.Platform.DouYin, roomKey, riskKind(body), "接口被拦：" + brief(url));
         String guest = cookie;
         String poolCookie = pickLoginCookie(guest);
         if (StrUtil.isBlank(poolCookie)) {
@@ -169,7 +179,7 @@ public class DouYinAPITools {
             return body;
         }
         log.info("游客 Cookie 被拦截，改用空闲账号 Cookie 重试一次（仅在拦截时触发）");
-        String retry = doFetch(url, poolCookie);
+        String retry = doFetch(url, poolCookie, roomKey);
         if (!blocked(retry)) {
             return retry;
         }
@@ -179,7 +189,23 @@ public class DouYinAPITools {
             ACCOUNT_COOLING.put(accountId, now + ACCOUNT_COOLDOWN_MS);
             log.warn("账号[{}]接口兜底仍被拦截，冷却 {} 分钟后再用", accountId, ACCOUNT_COOLDOWN_MS / 60_000L);
         }
+        RiskControlMonitor.record(Room.Platform.DouYin, roomKey, riskKind(retry), "账号兜底仍被拦：" + brief(url));
         return body;
+    }
+
+    /** 区分拦截类型：验证码页 / 空内容，统计里分开看才知道是「抽风」还是「被风控」 */
+    private static RiskControlMonitor.Kind riskKind(String body) {
+        if (StrUtil.isNotBlank(body) && (body.contains("验证码") || body.contains("captcha") || body.contains("verify"))) {
+            return RiskControlMonitor.Kind.CAPTCHA;
+        }
+        return RiskControlMonitor.Kind.EMPTY_BODY;
+    }
+
+    private static String brief(String url) {
+        if (StrUtil.isBlank(url)) {
+            return "";
+        }
+        return url.length() <= 80 ? url : url.substring(0, 80) + "...";
     }
 
     /**
@@ -222,8 +248,10 @@ public class DouYinAPITools {
 
     /**
      * 真正的请求与解析；cookieBase 只影响本次请求头，不改变字段 cookie（游客 Cookie 仍是默认值）
+     *
+     * @param roomKey 仅用于风控统计归属，可为 null
      */
-    private String doFetch(String url, String cookieBase) {
+    private String doFetch(String url, String cookieBase, String roomKey) {
         // 注意别再写成 cookie + "..."：cookie 为 null 时会拼出 "null; __ac_nonce=..."
         StringBuilder cookieStr = new StringBuilder();
         if (StrUtil.isNotBlank(cookieBase)) {
@@ -235,6 +263,12 @@ public class DouYinAPITools {
         cookieStr.append("__ac_nonce=0123407cc00a9e438deb4; msToken=").append(msToken());
         headerUtil.setCookie(cookieStr.toString());
         try (Response response = OkHttpUtil.getResponse(url, headerUtil.getHeaders())) {
+            int code = response.code();
+            if (code == 429 || code == 403) {
+                // 平台直接拒绝：这是最明确的风控信号，比「body 里没数据」更可信
+                RiskControlMonitor.record(Room.Platform.DouYin, roomKey,
+                        RiskControlMonitor.Kind.HTTP_BLOCKED, "HTTP " + code + " " + brief(url));
+            }
             Map<String, String> query = OkHttpUtil.streamExtractSegments(response, Arrays.asList(
                     new OkHttpUtil.SegmentRule("title", "<title>", "</title>", 1),
                     new OkHttpUtil.SegmentRule("body", "\\\"homeStore\\\":", ",\\\"emojiList\\\":", 2)

@@ -12,6 +12,7 @@ import cn.zhangheng.browser.util.BrowserUtil;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import cn.zhangheng.record.WebSocketModel;
 import cn.zhangheng.record.bean.RoomSetting;
+import cn.zhangheng.record.health.RiskControlMonitor;
 import com.microsoft.playwright.*;
 import com.microsoft.playwright.options.LoadState;
 import com.zhangheng.util.RandomUtil;
@@ -317,6 +318,8 @@ public class DouYinBrowserUtil {
         }
         if (title.contains("验证码")) {
             log.warn("访问" + room.getRoomUrl() + "导致浏览器触发验证码验证机制！");
+            RiskControlMonitor.record(room.getPlatform(), room.getRoomKey(),
+                    RiskControlMonitor.Kind.CAPTCHA, "页面标题含验证码");
             return false;
         }
         String pageSource = page.content();
@@ -396,9 +399,13 @@ public class DouYinBrowserUtil {
         } else {
             if (pageSource.indexOf("<title>验证码") > 0) {
                 log.warn("API触发验证码验证机制！");
+                RiskControlMonitor.record(room.getPlatform(), room.getRoomKey(),
+                        RiskControlMonitor.Kind.CAPTCHA, "接口/页面源码含验证码");
                 return null;
             }
             log.warn("pageSource未获取到有效内容");
+            RiskControlMonitor.record(room.getPlatform(), room.getRoomKey(),
+                    RiskControlMonitor.Kind.EMPTY_BODY, "页面未获取到有效内容");
             return null;
         }
         // 正则提取直播状态

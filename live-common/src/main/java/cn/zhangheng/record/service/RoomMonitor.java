@@ -7,6 +7,7 @@ import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.Task;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.health.RefreshHealthSnapshot;
+import cn.zhangheng.record.health.RiskControlMonitor;
 import com.zhangheng.util.RandomUtil;
 import com.zhangheng.util.ThrowableUtil;
 import com.zhangheng.util.TimeUtil;
@@ -152,9 +153,7 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
                     listener.onChange(state, room);
                 }
                 do {
-                    try {
-                        TimeUnit.SECONDS.sleep(jitteredDelaySec());
-                    } catch (InterruptedException ignored) {
+                    if (!awaitNextRound()) {
                         continue;
                     }
                     try {
@@ -171,9 +170,7 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
                     listener.onChange(state, room);
                 }
                 do {
-                    try {
-                        TimeUnit.SECONDS.sleep(jitteredDelaySec());
-                    } catch (InterruptedException ignored) {
+                    if (!awaitNextRound()) {
                         continue;
                     }
                     try {
@@ -255,6 +252,41 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
         state = State.END;
         super.stop(force);
         releaseRoomResources();
+    }
+
+    /**
+     * 等下一轮：先看这个房间是否在风控暂停里，再按「配置值 + 抖动」睡。
+     * <p>
+     * 命中验证码/空内容后继续按原节奏敲只会把平台彻底惹毛，所以暂停期内直接跳过本轮请求，
+     * 每 15 秒醒一次看冷却是否结束；进程级降频时本轮间隔再 ×2。
+     *
+     * @return false 表示本轮被跳过（不刷新），调用方直接进入下一轮判断
+     */
+    private boolean awaitNextRound() {
+        RiskControlMonitor.Gate gate = RiskControlMonitor.gate(room.getRoomKey());
+        if (gate.isSkip()) {
+            log.warn("直播间[{}]风控暂停中（{}），本轮跳过刷新，剩余 {} 秒",
+                    room.getId(), gate.getReason(), gate.getRemainSec());
+            sleepQuietly(Math.min(15L, Math.max(1L, gate.getRemainSec())));
+            return false;
+        }
+        sleepQuietly(nextDelaySec());
+        return true;
+    }
+
+    /** 本轮间隔：配置值 +0~20% 抖动，进程级风控降频时再乘倍率 */
+    private long nextDelaySec() {
+        double factor = RiskControlMonitor.slowdownFactor();
+        long base = jitteredDelaySec();
+        return factor <= 1.0 ? base : Math.round(base * factor);
+    }
+
+    private void sleepQuietly(long seconds) {
+        try {
+            TimeUnit.SECONDS.sleep(seconds);
+        } catch (InterruptedException ignored) {
+            // 停止监听/立即刷新会打断 sleep，回到循环条件判断即可
+        }
     }
 
     /**

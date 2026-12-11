@@ -72,7 +72,7 @@ public class DouYinDataHandler {
         }
         try {
             if (isUseApi) {
-                String pageBody = api.fetchBody(room.getRoomUrl());
+                String pageBody = api.fetchBody(room.getRoomUrl(), room.getRoomKey());
                 Boolean is = extractRoomInfo(room, pageBody);
                 if (Boolean.FALSE.equals(is)) return false;//异常:api获取未空
                 if (is != null && !room.isLiving()) return true;//未开启直播
