@@ -136,7 +136,11 @@ public class DouYinDataHandler {
      */
     private boolean doBrowserRequest(String browserKey, String cookieOverride, boolean forceRefreshBrowser) {
         long sta = System.currentTimeMillis();
-        MyBrowser browser = PlaywrightBrowserFactory.getBrowser(browserKey, room.getSetting().getDelayIntervalSec() * 3000L, forceRefreshBrowser);
+        boolean guest = StrUtil.isBlank(cookieOverride);
+        // 游客脸用满次数就重建上下文换一张新的：把请求密度摊到多个游客身份上，降低被风控的概率
+        boolean rotateGuest = guest && useGuestOnce(room);
+        MyBrowser browser = PlaywrightBrowserFactory.getBrowser(browserKey,
+                room.getSetting().getDelayIntervalSec() * 3000L, forceRefreshBrowser || rotateGuest);
         Page page = null;
         AtomicReference<Request> targetRequest = new AtomicReference<>();
         AtomicReference<WebSocket> targetWebSocket = new AtomicReference<>();
@@ -193,11 +197,11 @@ public class DouYinDataHandler {
             if (room.isLiving() && targetWebSocket.get() != null) {
                 cacheWebcastWss(room, browser, page, targetWebSocket.get());
             }
-            if (StrUtil.isBlank(cookieOverride)) {
+            if (guest) {
                 // 记下这次开播用的游客 Cookie：本场没有账号租约时，弹幕就用这一份连
-                String guest = BrowserUtil.toCookieStr(page.context().cookies());
-                if (StrUtil.isNotBlank(guest)) {
-                    room.setGuestCookie(guest);
+                String guestCookie = BrowserUtil.toCookieStr(page.context().cookies());
+                if (StrUtil.isNotBlank(guestCookie)) {
+                    room.setGuestCookie(guestCookie);
                 }
             }
 

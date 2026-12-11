@@ -9,6 +9,7 @@ import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.browser.util.BrowserUtil;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import cn.zhangheng.record.WebSocketModel;
+import cn.zhangheng.record.bean.RoomSetting;
 import com.microsoft.playwright.*;
 import com.microsoft.playwright.options.LoadState;
 import com.zhangheng.util.RandomUtil;
@@ -71,6 +72,57 @@ public class DouYinBrowserUtil {
     /** 直播数据刷新 / 游客弹幕用的浏览器上下文 key：每个房间一份，互不共享设备指纹 */
     public static String guestKey(DouYinRoom room) {
         return GUEST_KEY_PREFIX + room.getRoomKey();
+    }
+
+    /**
+     * 游客上下文被拿去抓了多少次页面（按房间 key 计数）。
+     * 一张游客脸一直用下去，请求密度都压在同一个 ttwid/设备指纹上，容易被抖音判定成机器；
+     * 用满上限就重建上下文换一张新的脸，把请求摊薄到多个游客身份上。
+     */
+    private static final Map<String, java.util.concurrent.atomic.AtomicInteger> GUEST_USES = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 配置缺失时的默认轮换次数 */
+    public static final int DEFAULT_GUEST_ROTATE_TIMES = 30;
+
+    /**
+     * 记一次游客上下文使用，并判断这次要不要换新游客。
+     * <p>
+     * 只在真正「用游客上下文抓页面」的地方调用（数据刷新页），弹幕复用缓存/连已有 ws 不计次。
+     *
+     * @return true 表示这张游客脸用满了，本次应当重建上下文换个新游客
+     */
+    public static boolean useGuestOnce(DouYinRoom room) {
+        if (room == null) {
+            return false;
+        }
+        int limit = guestRotateTimes(room);
+        if (limit <= 0) {
+            return false;
+        }
+        String key = guestKey(room);
+        java.util.concurrent.atomic.AtomicInteger counter = GUEST_USES.computeIfAbsent(key,
+                k -> new java.util.concurrent.atomic.AtomicInteger());
+        int used = counter.incrementAndGet();
+        if (used < limit) {
+            return false;
+        }
+        // 用满了：计数归零，并丢掉房间缓存的游客 Cookie，避免弹幕重连时又拿旧脸去连
+        counter.set(0);
+        room.setGuestCookie(null);
+        log.info("直播间[{}]游客身份已使用{}次，换一张新的游客脸", room.getId(), used);
+        return true;
+    }
+
+    /** 游客轮换上限：0 或负数表示不轮换 */
+    public static int guestRotateTimes(DouYinRoom room) {
+        try {
+            RoomSetting setting = room == null ? null : room.getSetting();
+            if (setting == null || setting.getDouyinGuestRotateTimes() <= 0) {
+                return 0;
+            }
+            return setting.getDouyinGuestRotateTimes();
+        } catch (Throwable e) {
+            return DEFAULT_GUEST_ROTATE_TIMES;
+        }
     }
 
     /**

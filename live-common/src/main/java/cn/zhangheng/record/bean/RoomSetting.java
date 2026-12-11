@@ -37,6 +37,8 @@ public class RoomSetting {
     /** 房间级息知地址，空表示该房间不单独推送 */
     @PropIgnore
     private String xiZhiUrl;
+    /** 抖音游客身份复用上限（次），0 表示不轮换 */
+    private int douyinGuestRotateTimes = 30;
 
     /**
      * 从全局配置裁剪出房间级配置
@@ -55,6 +57,7 @@ public class RoomSetting {
         roomSetting.convertFlvToMp4 = setting.isConvertFlvToMp4();
         roomSetting.recordQuality = setting.getRecordQuality();
         roomSetting.xiZhiUrl = setting.getXiZhiUrl();
+        roomSetting.douyinGuestRotateTimes = setting.getDouyinGuestRotateTimes();
         if (platform != null) {
             switch (platform) {
                 case Bili:

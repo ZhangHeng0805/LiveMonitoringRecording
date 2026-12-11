@@ -143,6 +143,9 @@ record.openSubtitle=true
 record.saveDir=【星曦向荣】直播监听工具
 #监听间隔时长（秒）
 monitor.delayIntervalSec=30
+#抖音游客身份复用上限（次）：同一张游客脸抓取满这么多次页面后自动换新游客
+# 0 表示不轮换；监听间隔 30 秒时默认 30 次约等于 15 分钟换一次脸
+monitor.douyin.guestRotateTimes=30
 #是否把每场直播的开播时间、在线人数曲线、录制产物写入本地 SQLite（历史数据页）
 storage.enabled=true
 #数据库文件路径（相对程序目录）

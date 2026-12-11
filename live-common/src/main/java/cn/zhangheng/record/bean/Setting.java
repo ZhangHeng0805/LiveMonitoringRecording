@@ -307,6 +307,14 @@ public class Setting {
         return new File(path).isFile() ? "file:" + path : null;
     }
 
+    /**
+     * 抖音游客身份（游客上下文）复用上限：同一个游客脸用满这么多次页面抓取后换一张新的。
+     * 游客请求量太集中在同一张脸上容易被风控，轮换能摊薄单张脸的请求密度；0 表示不轮换。
+     */
+    @JmxAttribute(desc = "抖音游客身份复用上限（次）")
+    @PropertyValue(value = "monitor.douyin.guestRotateTimes", regex = "^(0|[1-9][0-9]{0,3})$", regexMessage = "必须为0~9999的整数")
+    private int douyinGuestRotateTimes = 30;
+
     // ---------------------------------------------------------------- 场次与指标存储
 
     /**
