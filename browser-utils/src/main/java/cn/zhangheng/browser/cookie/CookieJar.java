@@ -14,9 +14,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
+import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -53,6 +56,8 @@ public final class CookieJar {
 
     private static final Map<CookiePlatform, Entry> JARS = new ConcurrentHashMap<>();
     private static final AtomicLong VERSION_SEQ = new AtomicLong(0);
+    /** 每个上下文的最近回写时间：节流按房间算，避免一个房间把其它房间压住 */
+    private static final Map<BrowserContent, Long> LAST_SYNC = Collections.synchronizedMap(new WeakHashMap<BrowserContent, Long>());
 
     private CookieJar() {
     }
@@ -62,7 +67,6 @@ public final class CookieJar {
         volatile String cookie;
         volatile String user;
         volatile long version;
-        volatile long lastSyncAt;
     }
 
     private static Entry entry(CookiePlatform platform) {
@@ -135,14 +139,27 @@ public final class CookieJar {
     /**
      * 把主 Cookie 注入上下文。
      * <p>
-     * 每个直播间一个独立 context，但都从同一份主 Cookie 派生；
-     * 房间自己配了 Cookie 时优先用房间的（不落盘，避免污染全局）。
+     * 关键规则（同一个账号并发跑多个直播间时靠它兜底）：
+     * <ul>
+     *   <li><b>新上下文</b>：整份注入，从同一份登录态起步；</li>
+     *   <li><b>已有上下文的运行中</b>：只同步账号级 Cookie（sessionid / SESSDATA / passToken 等），
+     *       用来接住「重新登录 / 续期」；{@code ttwid}、{@code msToken} 这类设备指纹保持本上下文自己的，
+     *       不被别的直播间来回覆盖，否则一个上下文里的指纹反复横跳，比稳定不变更可疑；</li>
+     *   <li><b>账号不同</b>：直接不注入，绝不把 A 账号的登录态灌进 B 账号的房间。</li>
+     * </ul>
      *
      * @param content  浏览器上下文包装
      * @param platform 平台
      * @param override 房间级 Cookie，可空
      */
     public static void applyTo(BrowserContent content, CookiePlatform platform, String override) {
+        applyTo(content, platform, override, false);
+    }
+
+    /**
+     * @param force true 表示无条件整份覆盖（上下文刚重建、用户手动强制刷新时用）
+     */
+    public static void applyTo(BrowserContent content, CookiePlatform platform, String override, boolean force) {
         if (content == null || platform == null) {
             return;
         }
@@ -152,9 +169,34 @@ public final class CookieJar {
             return;
         }
         long version = fromJar ? version(platform) : -1L;
-        if (target.equals(content.getCookie()) && content.getCookieVersion() == version) {
-            return;
+
+        String current = content.getCookie();
+        if (!force && StrUtil.isNotBlank(current)) {
+            if (target.equals(current)) {
+                return;
+            }
+            if (!fromJar) {
+                // 房间指定了 Cookie 且已注入：这间房就用它，不被池里那份顶掉
+                return;
+            }
+            if (platform.hasLoginMark(current)) {
+                String curAccount = platform.accountId(current);
+                String jarAccount = platform.accountId(target);
+                if (curAccount != null && jarAccount != null && !curAccount.equals(jarAccount)) {
+                    log.warn("{} 主 Cookie 已换成另一个账号，当前上下文保持不变（避免打断正在监听的直播间）",
+                            platform.getFilePrefix());
+                    return;
+                }
+                // 同账号：只把账号级键的新值并进来，设备指纹沿用本上下文的
+                String refreshed = merge(current, target, platform);
+                if (refreshed.equals(current)) {
+                    return;
+                }
+                log.info("{} 账号 Cookie 已续期，同步到运行中的直播间上下文", platform.getFilePrefix());
+                target = refreshed;
+            }
         }
+
         for (String domain : platform.getDomains()) {
             try {
                 content.setCookie(domain, target);
@@ -168,21 +210,102 @@ public final class CookieJar {
     }
 
     /**
-     * 页面处理完成后回写 Cookie：把页面轮换出的 ttwid/msToken 等新值同步回主 Cookie，
-     * 其它直播间下一轮就能复用，不用各自重新登录。
+     * 合并两份 Cookie，规则：
+     * <ol>
+     *   <li>base 里没有的键直接补进来（新学到的键）；</li>
+     *   <li>账号级键（sessionid / SESSDATA / passToken / userId …）用 incoming 的新值，接住续期；</li>
+     *   <li>其余设备级键（ttwid、msToken、buvid3 …）只在 base 缺失时取 incoming，
+     *       否则保留 base —— 两个直播间各跑各的指纹，互不覆盖。</li>
+     * </ol>
+     * 用途：把主 Cookie 同步进<b>运行中</b>的上文时，保住这个上下文自己的设备指纹。
+     */
+    public static String merge(String base, String incoming, CookiePlatform platform) {
+        if (StrUtil.isBlank(base)) {
+            return incoming;
+        }
+        if (StrUtil.isBlank(incoming)) {
+            return base;
+        }
+        LinkedHashMap<String, String> merged = parse(base);
+        LinkedHashMap<String, String> extra = parse(incoming);
+        for (Map.Entry<String, String> entry : extra.entrySet()) {
+            String key = entry.getKey();
+            if (!merged.containsKey(key) || platform.isAccountCookie(key)) {
+                merged.put(key, entry.getValue());
+            }
+        }
+        return join(merged);
+    }
+
+    /**
+     * 回写用的合并：incoming 全量胜出，只保留 base 独有的键。
      * <p>
-     * 只回写「来自主 Cookie」的上下文，房间自带 Cookie 的不回写；掉登录态的 Cookie 也不回写。
+     * 主 Cookie 是「新直播间的起点」，应当拿到最新设备指纹与账号态；
+     * 这里全量更新不会影响任何运行中的上下文（那些上下文只在账号续期时被局部同步）。
+     */
+    public static String mergeLatest(String base, String incoming) {
+        if (StrUtil.isBlank(base)) {
+            return incoming;
+        }
+        if (StrUtil.isBlank(incoming)) {
+            return base;
+        }
+        LinkedHashMap<String, String> merged = parse(base);
+        merged.putAll(parse(incoming));
+        return join(merged);
+    }
+
+    private static String join(LinkedHashMap<String, String> map) {
+        StringBuilder sb = new StringBuilder(256);
+        for (Map.Entry<String, String> entry : map.entrySet()) {
+            if (sb.length() > 0) {
+                sb.append("; ");
+            }
+            sb.append(entry.getKey()).append('=').append(entry.getValue());
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 解析成有序 Map；同名键后出现的覆盖先出现的（同一 Cookie 名多域重复时值通常一致）
+     */
+    private static LinkedHashMap<String, String> parse(String cookieStr) {
+        LinkedHashMap<String, String> map = new LinkedHashMap<>();
+        if (StrUtil.isBlank(cookieStr)) {
+            return map;
+        }
+        for (String part : cookieStr.split(";")) {
+            String item = part.trim();
+            if (item.isEmpty()) {
+                continue;
+            }
+            int eq = item.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            map.put(item.substring(0, eq).trim(), item.substring(eq + 1).trim());
+        }
+        return map;
+    }
+
+    /**
+     * 页面处理完成后回写 Cookie。
+     * <p>
+     * 只回写「来自主 Cookie」的上下文；掉登录态的不回写；<b>账号不一致的绝不回写</b>
+     * （否则一个房间换号登录会把其它房间的登录态一起污染）。
+     * 回写是「合并」而不是整串覆盖，所以两个直播间各自的 ttwid / msToken 不会互相顶掉。
      */
     public static void syncFrom(BrowserContent content, CookiePlatform platform) {
         if (content == null || platform == null) {
             return;
         }
-        Entry e = entry(platform);
-        long now = System.currentTimeMillis();
-        if (now - e.lastSyncAt < SYNC_MIN_INTERVAL_MS) {
+        if (!content.isCookieFromJar()) {
             return;
         }
-        if (!content.isCookieFromJar()) {
+        // 节流按上下文算：一个房间回写过，不该害得另一个房间 30 秒内写不进来
+        Long last = LAST_SYNC.get(content);
+        long now = System.currentTimeMillis();
+        if (last != null && now - last < SYNC_MIN_INTERVAL_MS) {
             return;
         }
         String cookieStr;
@@ -201,15 +324,24 @@ public final class CookieJar {
             // 掉登录态/半初始化：宁可不写，也不要拿坏 Cookie 覆盖能用的那份
             return;
         }
-        e.lastSyncAt = now;
-        if (cookieStr.equals(e.cookie)) {
+        Entry e = entry(platform);
+        String base = e.cookie;
+        String baseAccount = platform.accountId(base);
+        String incomingAccount = platform.accountId(cookieStr);
+        if (baseAccount != null && incomingAccount != null && !baseAccount.equals(incomingAccount)) {
+            LAST_SYNC.put(content, now);
+            log.warn("{} 页面 Cookie 属于另一个账号（{} != {}），跳过回写",
+                    platform.getFilePrefix(), baseAccount, incomingAccount);
             return;
         }
-        boolean onlyRotated = !cookieStr.equals(content.getCookie());
-        put(platform, cookieStr, e.user, true);
-        if (onlyRotated) {
-            log.debug("{} Cookie 已随页面轮换回写（{} 字符）", platform.getFilePrefix(), cookieStr.length());
+        String merged = mergeLatest(base, cookieStr);
+        LAST_SYNC.put(content, now);
+        if (merged.equals(base)) {
+            return;
         }
+        put(platform, merged, e.user, true);
+        log.debug("{} Cookie 已合并回写（{} 字符，来源上下文版本 {}）",
+                platform.getFilePrefix(), merged.length(), content.getCookieVersion());
     }
 
     /**

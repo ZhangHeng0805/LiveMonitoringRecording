@@ -20,18 +20,21 @@ public enum CookiePlatform {
     DouYin("DouYin", "Cookie.DouYin",
             new String[]{".douyin.com", ".iesdouyin.com", "www.douyin.com", "live.douyin.com"},
             new String[]{"sessionid", "sessionid_ss", "sid_tt", "ttwid"},
+            new String[]{"sessionid", "sessionid_ss", "sid_tt"},
             "https://www.douyin.com/"),
 
     /** 哔哩哔哩：配置项名是 Cookie.Bilibili，注意和文件前缀 Bili 不一样 */
     Bili("Bili", "Cookie.Bilibili",
             new String[]{".bilibili.com", "www.bilibili.com", "live.bilibili.com", "space.bilibili.com"},
             new String[]{"SESSDATA", "bili_jct", "DedeUserID"},
+            new String[]{"DedeUserID", "SESSDATA"},
             "https://www.bilibili.com/"),
 
     /** 快手：live.kuaishou.com 与 www.kuaishou.com 共用 passport 登录态 */
     KuaiShou("KuaiShou", "Cookie.KuaiShou",
             new String[]{".kuaishou.com", "live.kuaishou.com", "www.kuaishou.com", "passport.kuaishou.com"},
             new String[]{"passToken", "kuaishou.live.web_st", "kuaishou.web.cp.api_st", "userId"},
+            new String[]{"userId", "passToken"},
             "https://live.kuaishou.com/");
 
     /** 保存文件前缀，对应 cookie/DouYin.cookie */
@@ -42,14 +45,18 @@ public enum CookiePlatform {
     private final String[] domains;
     /** 登录态判定用到的 Cookie 名，命中任意一个就认为带登录信息 */
     private final String[] loginCookieNames;
+    /** 能代表「哪个账号」的 Cookie 名，用来判断两份 Cookie 是不是同一个账号 */
+    private final String[] accountCookieNames;
     /** 登录首页 */
     private final String homeUrl;
 
-    CookiePlatform(String filePrefix, String configKey, String[] domains, String[] loginCookieNames, String homeUrl) {
+    CookiePlatform(String filePrefix, String configKey, String[] domains,
+                   String[] loginCookieNames, String[] accountCookieNames, String homeUrl) {
         this.filePrefix = filePrefix;
         this.configKey = configKey;
         this.domains = domains;
         this.loginCookieNames = loginCookieNames;
+        this.accountCookieNames = accountCookieNames;
         this.homeUrl = homeUrl;
     }
 
@@ -71,6 +78,19 @@ public enum CookiePlatform {
 
     public String getHomeUrl() {
         return homeUrl;
+    }
+
+    /** 这个 Cookie 名是否属于「账号级」（续期/换号会变，设备指纹不会变） */
+    public boolean isAccountCookie(String cookieName) {
+        if (StrUtil.isBlank(cookieName)) {
+            return false;
+        }
+        for (String name : accountCookieNames) {
+            if (name.equals(cookieName)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -112,5 +132,38 @@ public enum CookiePlatform {
             }
         }
         return false;
+    }
+
+    /**
+     * 从 Cookie 串里取账号标识，用来判断两份 Cookie 是否同一账号。
+     * <p>
+     * 同一账号在两个直播间并发时，两边都会轮换 Cookie；只要账号标识一致，就可以安全合并，
+     * 不一致说明是另一个账号登录了，绝不能拿它去覆盖正在跑的上下文。
+     *
+     * @return 账号标识，取不到返回 null
+     */
+    public String accountId(String cookieStr) {
+        if (StrUtil.isBlank(cookieStr)) {
+            return null;
+        }
+        for (String name : accountCookieNames) {
+            String prefix = name + "=";
+            int from = 0;
+            while (true) {
+                int idx = cookieStr.indexOf(prefix, from);
+                if (idx < 0) {
+                    break;
+                }
+                // 必须是 Cookie 名的开头（避免命中 xxx_sessionid=）
+                boolean atStart = idx == 0 || cookieStr.charAt(idx - 1) == ';' || cookieStr.charAt(idx - 1) == ' ';
+                int end = cookieStr.indexOf(';', idx);
+                String value = cookieStr.substring(idx + prefix.length(), end < 0 ? cookieStr.length() : end).trim();
+                if (atStart && StrUtil.isNotBlank(value) && !"0".equals(value)) {
+                    return value;
+                }
+                from = idx + prefix.length();
+            }
+        }
+        return null;
     }
 }
