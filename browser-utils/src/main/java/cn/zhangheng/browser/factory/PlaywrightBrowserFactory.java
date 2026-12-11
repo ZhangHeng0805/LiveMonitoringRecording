@@ -4,6 +4,8 @@ import cn.hutool.cache.CacheUtil;
 import cn.hutool.cache.impl.TimedCache;
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.browser.bean.BrowserContent;
+import cn.zhangheng.browser.cookie.CookieJar;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.util.BrowserUtil;
 import cn.zhangheng.common.cron.CronTask;
 import cn.zhangheng.common.jmx.JmxAttribute;
@@ -91,20 +93,54 @@ public class PlaywrightBrowserFactory {
         if (cookie.isEmpty()) cookie = null;
         PlaywrightBrowserFactory.cookie = cookie;
         String targetDomain = ".douyin.com";//目前作用域是抖音
+        // 顺手写进平台主 Cookie 池：新开的直播间上下文也能拿到这份 Cookie
+        if (cookie != null) {
+            CookieJar.put(CookiePlatform.DouYin, cookie, null, false);
+        }
+        long version = CookieJar.version(CookiePlatform.DouYin);
         // 先快照 key，真正设置 Cookie 时不持缓存锁（Playwright 调用可能慢）
         for (String key : cacheKeys()) {
             MyBrowser myBrowser = cachePeek(key);
             if (myBrowser == null) continue;
             BrowserContent content = myBrowser.getContent();
             try {
-                if (cookie != null) {
+                if (cookie != null && CookiePlatform.ofKey(key) == CookiePlatform.DouYin) {
                     content.setCookie(targetDomain, cookie);
-                } else {
+                    content.markCookieSource(cookie, version, true);
+                } else if (cookie == null) {
                     content.getContext().clearCookies();
+                    content.markCookieSource(null, -1L, false);
                 }
             } catch (Throwable e) {
                 log.warn("设置浏览器Cookie失败, key={}: {}", key, ThrowableUtil.getAllCauseMessage(e));
             }
+        }
+    }
+
+    /**
+     * 把某个直播间上下文里被页面轮换过的 Cookie 回写平台主 Cookie 池。
+     * <p>
+     * 这就是「一份 Cookie 只能在一个直播间用」的解法：页面刷新后抖音会换 ttwid/msToken，
+     * 这里把它收回池里，其它直播间下一轮注入就是新值，而不是一直守着旧设备指纹。
+     *
+     * @param key 浏览器上下文 key，形如 {@code DouYin-123456}
+     */
+    public static void syncCookie(String key) {
+        if (StrUtil.isBlank(key)) {
+            return;
+        }
+        CookiePlatform platform = CookiePlatform.ofKey(key);
+        if (platform == null) {
+            return;
+        }
+        MyBrowser myBrowser = cachePeek(key);
+        if (myBrowser == null) {
+            return;
+        }
+        try {
+            CookieJar.syncFrom(myBrowser.getContent(), platform);
+        } catch (Throwable e) {
+            log.debug("回写 Cookie 失败, key={}: {}", key, ThrowableUtil.getAllCauseMessage(e));
         }
     }
 
@@ -342,6 +378,9 @@ public class PlaywrightBrowserFactory {
                     }
 
                     BrowserContent content = new BrowserContent(context, userAgent);
+                    // 新上下文一律从平台主 Cookie 池派生登录态：
+                    // 同一个账号的 Cookie 在所有直播间之间复用，页面轮换出的新值会回写池里
+                    CookieJar.applyTo(content, CookiePlatform.ofKey(key), null);
                     myBrowser = new MyBrowser(content);
                     long idleTtl = expirationMs > 0 ? expirationMs : DEFAULT_CONTEXT_IDLE_MS;
                     cachePut(key, myBrowser, idleTtl);

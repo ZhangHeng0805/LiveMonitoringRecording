@@ -981,7 +981,7 @@ function openRoomSettingForm(roomKey, room) {
                   </div>
                   <textarea id="cookieValue" class="setx-textarea" rows="4"
                             placeholder="${hasCookie ? `已配置 Cookie [${escapeHtml(setting.cookie)}]，如需替换请直接粘贴新内容` : "粘贴 Cookie 内容，或填写 file:cookie/DouYin.cookie 引用本地文件"}"></textarea>
-                  <p class="setx-help">留空表示沿用全局 <code>Cookie.${escapeHtml(room.platform || "")}</code>；支持 <code>file:cookie/DouYin-XXX.cookie</code> 文件引用，避免长串粘贴。</p>
+                  <p class="setx-help">留空表示沿用全局 <code>Cookie.${escapeHtml(room.platform || "")}</code>，其未配置时自动用登录脚本保存的 <code>cookie/&lt;平台&gt;.cookie</code>（多个直播间共用一份，无需每个房间重复粘）；也支持 <code>file:cookie/DouYin-XXX.cookie</code> 文件引用。</p>
                 </div>
               </section>
 

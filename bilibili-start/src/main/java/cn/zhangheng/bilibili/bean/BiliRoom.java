@@ -88,7 +88,7 @@ public class BiliRoom extends Room {
     }
 
     /**
-     * 确保房间始终有可用 Cookie：房间自己的 > 配置里的 > 游客 Cookie。
+     * 确保房间始终有可用 Cookie：房间自己的 > 配置里的（默认 cookie/Bili.cookie，即 BiliLogin 的产物） > 游客 Cookie。
      * reset 会清空房间 Cookie，重新进入直播时也会经过这里恢复。
      */
     public void ensureCookie() {

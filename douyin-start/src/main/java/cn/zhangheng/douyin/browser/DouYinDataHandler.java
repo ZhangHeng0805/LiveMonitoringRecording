@@ -155,6 +155,8 @@ public class DouYinDataHandler {
                 } catch (Exception ignored) {
                 }
             }
+            // 页面轮换出的 Cookie 收回平台主 Cookie 池，供其它直播间复用
+            PlaywrightBrowserFactory.syncCookie(room.getRoomKey());
             browser.closePage(page);
             if (forceRefreshBrowser) forceRefreshBrowser = false;
             if (browser.getContent().getPageCount() % 50 == 0) {

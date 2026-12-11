@@ -4,6 +4,8 @@ package cn.zhangheng.douyin.bean;
 import cn.hutool.core.annotation.PropIgnore;
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.browser.bean.BrowserAPI;
+import cn.zhangheng.browser.cookie.CookieJar;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.bean.RoomSetting;
@@ -81,6 +83,11 @@ public class DouYinRoom extends Room {
     @Override
     public void initSetting(RoomSetting setting) {
         String cookie = Setting.parseCookie(setting.getCookie());
+        if (StrUtil.isBlank(cookie)) {
+            // 房间没配 Cookie 时用平台登录池（DouYinLogin 的产物），
+            // 这样接口请求、弹幕直连、浏览器都能带同一份登录态
+            cookie = CookieJar.get(CookiePlatform.DouYin);
+        }
         if (StrUtil.isNotBlank(cookie)) {
             setCookie(cookie);
         }

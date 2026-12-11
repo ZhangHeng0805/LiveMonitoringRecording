@@ -5,6 +5,8 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import cn.zhangheng.browser.cookie.CookieJar;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
@@ -94,7 +96,7 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
 
     /** 是否配置了登录 Cookie：游客态快手会隐藏在线人数，也更容易被风控 */
     public boolean hasLoginCookie() {
-        return StrUtil.isNotBlank(room.getCookie());
+        return StrUtil.isNotBlank(room.getCookie()) || StrUtil.isNotBlank(CookieJar.get(CookiePlatform.KuaiShou));
     }
 
     public static void main(String[] args) {
@@ -177,11 +179,20 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
         subtitleService.restartConnection();
     }
 
-    /** 优先使用房间配置的 Cookie；没有配置时使用全局缓存的游客 Cookie。 */
+    /**
+     * Cookie 优先级：房间配置 → 平台主 Cookie 池（浏览器登录/页面回写的那份）→ 游客 Cookie。
+     * <p>
+     * 中间这层是新增的：用 {@code KuaiShouLogin} 扫码登录后，不必再手动往每个房间粘 Cookie。
+     */
     private void applyCookie() {
         String roomCookie = room.getCookie();
         if (StrUtil.isNotBlank(roomCookie)) {
             headerUtil.setCookie(roomCookie);
+            return;
+        }
+        String jarCookie = CookieJar.get(CookiePlatform.KuaiShou);
+        if (StrUtil.isNotBlank(jarCookie)) {
+            headerUtil.setCookie(jarCookie);
             return;
         }
         String guestCookie = getGuestCookie();

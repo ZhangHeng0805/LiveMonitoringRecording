@@ -2,6 +2,8 @@ package cn.zhangheng.douyin.browser;
 
 import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.browser.bean.BrowserAPI;
+import cn.zhangheng.browser.cookie.CookieJar;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.factory.MyBrowser;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.browser.util.BrowserUtil;
@@ -47,20 +49,21 @@ public class DouYinBrowserUtil {
     public static final long WEBCAST_WSS_CACHE_MS = 5 * 60_000L;
 
 
+    /**
+     * 注入房间 Cookie。
+     * <p>
+     * 老逻辑是「上下文有 Cookie 就直接 return」，导致一份 Cookie 被钉死在一个直播间上下文里，
+     * 页面轮换出的新 ttwid/msToken 永远出不去，换直播间就失效。现在统一走 {@link CookieJar}：
+     * 房间配了 Cookie 用房间的，没配就从平台主 Cookie 池派生（工厂建上下文时已注入，这里做二次兜底），
+     * 且允许在 Cookie 过期后用池里的新版本覆盖。
+     */
     public static void setRoomCookie(DouYinRoom room, MyBrowser myBrowser) {
         try {
-            if (myBrowser.getContent().getCookie() != null) return;
-            String cookie = room.getCookie();
-            if (StrUtil.isBlank(cookie)) {
-                return;
-            }
-            for (String host : new String[]{"www.douyin.com", "www.iesdouyin.com", "douyin.com"}) {
-                try {
-                    myBrowser.getContent().setCookie(host, cookie);
-                } catch (Exception ignored) {
-                    // 单个域注入失败不影响其它域
-                }
-            }
+            String roomCookie = room.getCookie();
+            // 房间 Cookie 其实就是池里那份时（initSetting 从池里兜底来的），按池处理，才允许回写轮换值
+            String jarCookie = CookieJar.get(CookiePlatform.DouYin);
+            String override = StrUtil.isNotBlank(roomCookie) && !roomCookie.equals(jarCookie) ? roomCookie : null;
+            CookieJar.applyTo(myBrowser.getContent(), CookiePlatform.DouYin, override);
         } catch (Exception e) {
             log.warn("注入抖音 Cookie 失败，继续无 Cookie 解析：{}", e.getMessage());
         }

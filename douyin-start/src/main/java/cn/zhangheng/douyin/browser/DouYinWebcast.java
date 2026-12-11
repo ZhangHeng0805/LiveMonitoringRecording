@@ -338,6 +338,8 @@ public class DouYinWebcast {
                 } catch (Exception ignored) {
                 }
             }
+            // 页面导航后被抖音轮换的 ttwid/msToken 收回平台主 Cookie 池，别的直播间才能复用同一份登录态
+            PlaywrightBrowserFactory.syncCookie(room.getRoomKey());
             myBrowser.closePage(page);
             log.debug("直播间[{}]获取弹幕 wss 耗时 {}ms", room.getId(), System.currentTimeMillis() - sta);
         }

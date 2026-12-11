@@ -196,7 +196,8 @@ java -cp live-monitor-record-3.7.2.jar cn.zhangheng.lmr.Main 622216334529 true D
 - 启动器行为：定位内置 jre 与 `lib` 下的 jar（不写死版本）、单实例检查（已在运行则提示并打开面板）、首次缺少 Playwright 浏览器时询问并自动安装、stdout/stderr 落 `logs/launcher.log`，异常用弹窗提示而不是静默退出。
 - 进程显示：真正干活的 JVM 由 `jre/bin/直播监听内核.exe`（`javaw.exe` 的副本，已用 rcedit 写入中文版本信息与图标）拉起，任务管理器里显示为“直播监听内核 / 星曦向荣直播监听内核”，不再显示 javaw 或 JDK 字样；`javaw.exe` 仍保留在 jre 里作为兜底。
 - 首次运行需联网下载监听浏览器（约 150MB），也可以先双击 `安装监听浏览器.bat`。
-- 需要登录态时，双击 `获取抖音登录信息.bat` / `获取B站登录信息.bat` 扫码登录：脚本复用 jar 里的 `DouYinLogin` / `BiliLogin`，把 cookie 存成 `cookie/DouYin.cookie`、`cookie/Bili.cookie`，**不改 `xxxr.setting`**——`Setting` 在 `Cookie.DouYin` / `Cookie.Bilibili` 未配置时会自动回退到这两个默认文件（文件存在才生效）。脚本内置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`，避免浏览器版本不匹配时静默下载 150MB 而看起来卡死。
+- 需要登录态时，双击 `获取抖音登录信息.bat` / `获取B站登录信息.bat` / `获取快手登录信息.bat` 扫码登录：三个脚本走同一套登录流程（jar 里的 `LoginMain` / `DouYinLogin` / `BiliLogin` / `KuaiShouLogin`），把 cookie 存成 `cookie/DouYin.cookie`、`cookie/Bili.cookie`、`cookie/KuaiShou.cookie`（同时留一份 `-<账号>.cookie` 快照），**不改 `xxxr.setting`**——`Setting` 在 `Cookie.DouYin` / `Cookie.Bilibili` 未配置时会自动回退到对应默认文件（文件存在才生效），快手则直接读平台 Cookie 池。脚本内置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`，避免浏览器版本不匹配时静默下载 150MB 而看起来卡死。
+- 一份 Cookie 三个平台通用：同一平台的多个直播间共用一份主 Cookie（`CookieJar`），页面刷新轮换出的 `ttwid` / `msToken` 会节流回写，不会出现「一份 Cookie 只能在一个直播间用」。
 - 重新生成发行包：双击 `build-tools\构建发行包.bat`，或执行 `powershell -NoProfile -ExecutionPolicy Bypass -File build-tools\build-release.ps1`（没装 PowerShell 7 时不要用 `pwsh`；`-SkipBuild` 复用已构建 jar，`-SkipZip` 只生成目录）；模板与启动器源码在 `build-tools/`。
 - 发行包默认不带内网穿透：没有 `cpolar.setting` 时程序会跳过 cpolar，不再打印误导性的启动失败。
 
@@ -339,19 +340,24 @@ pause
 
 ### 获取登录 Cookie
 
-**抖音**：运行后完成登录，程序自动获取并保存到文件。
+三个平台共用一套登录流程（`LoginFlow`），登录成功会写入 `cookie/<平台>.cookie`（最新）+ `cookie/<平台>-<账号>.cookie`（快照）+ `<平台>.json`（账号与时间），并直接进入进程内 Cookie 池。
+
+```bash
+# 统一入口，参数为 DouYin / Bili / KuaiShou；不带参数会提示选择
+java -cp live-monitor-record-x.x.jar cn.zhangheng.lmr.tool.LoginMain DouYin
+pause
+```
+
+也可以直接调各平台入口（等价）：
 
 ```bash
 java -cp live-monitor-record-x.x.jar cn.zhangheng.douyin.browser.DouYinLogin
-pause
-```
-
-**B站**：登录完成后需**手动把鼠标移到账号头像处**，帮助程序识别并获取，保存到文件。
-
-```bash
 java -cp live-monitor-record-x.x.jar cn.zhangheng.browser.login.BiliLogin
+java -cp live-monitor-record-x.x.jar cn.zhangheng.kuaishou.browser.KuaiShouLogin
 pause
 ```
+
+登录判定不依赖易变的 DOM：抖音看 `sessionid`、B站看 `SESSDATA`、快手看 `passToken` + 真实 `userId`，元素选择器只作兜底，页面改版也不会直接失效。
 
 ### 仅抓取抖音弹幕
 
@@ -728,7 +734,7 @@ refresh.health.stallTimeoutSec=180
 秘钥即**设备标识 ID**，用 `ActivationUtil` 生成的值，注意区分大小写。
 
 **取不到直播状态 / Cookie 失效**
-登录态过期是常见原因。重新执行 `DouYinLogin` 或 `BiliLogin` 更新 Cookie，并写入 `xxxr.setting` 或房间配置。
+登录态过期是常见原因。重新执行 `LoginMain DouYin|Bili|KuaiShou`（或对应的 `DouYinLogin` / `BiliLogin` / `KuaiShouLogin`）更新 Cookie；文件写入后无需改 `xxxr.setting`，正在运行的监听下一轮自会从 Cookie 池取到新值。
 
 **录制文件为 0 字节或没有画面**
 先检查 `record.type`：`FFMPEG` 需要 `record.ffmpegPath` 指向可执行文件；没有 ffmpeg 的环境改成 `JAVA` 用原生录制。同时确认直播确实在推流。

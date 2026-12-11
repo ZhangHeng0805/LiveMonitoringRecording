@@ -31,6 +31,12 @@ public class BrowserContent {
     @Getter
     @JmxAttribute(desc = "浏览器实例Cookie")
     private String cookie;
+    /** 注入时来自主 Cookie 池的版本号，-1 表示不是池里那份（房间自带 Cookie） */
+    @Getter
+    private volatile long cookieVersion = -1L;
+    /** 当前 Cookie 是否来自平台主 Cookie 池：只有这种上下文才允许把页面轮换出的值回写 */
+    @Getter
+    private volatile boolean cookieFromJar = false;
 
     // 🔥 修复：改用原子类型，保证线程安全
     private final AtomicLong lastUsedTimestamp = new AtomicLong(0);
@@ -46,6 +52,19 @@ public class BrowserContent {
         } else {
             context.clearCookies();
         }
+    }
+
+    /**
+     * 记录本次 Cookie 的来源与版本：决定后续能不能把页面轮换出的 Cookie 回写到平台主 Cookie 池。
+     *
+     * @param cookie   实际注入的 Cookie 串
+     * @param version  主 Cookie 池版本号，房间自带 Cookie 时传 -1
+     * @param fromJar  是否来自平台主 Cookie 池
+     */
+    public void markCookieSource(String cookie, long version, boolean fromJar) {
+        this.cookie = cookie;
+        this.cookieVersion = version;
+        this.cookieFromJar = fromJar;
     }
 
     public BrowserContent(BrowserContext context, String userAgent) {

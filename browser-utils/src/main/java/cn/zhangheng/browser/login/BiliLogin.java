@@ -1,92 +1,90 @@
 package cn.zhangheng.browser.login;
 
+import cn.hutool.core.util.StrUtil;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.util.BrowserUtil;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.Page;
-import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.options.Cookie;
-import com.zhangheng.file.TxtOperation;
-import com.zhangheng.util.UserAgentUtil;
 
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 
 /**
+ * B站扫码登录：实现 {@link LoginSite}，具体流程交给 {@link LoginFlow}。
+ *
  * @author: ZhangHeng
  * @email: zhangheng_0805@163.com
  * @date: 2026/05/15 星期五 03:26
  * @version: 1.0
- * @description:
+ * @description: B站登录
  */
-public class BiliLogin {
+public class BiliLogin implements LoginSite {
 
     public static void main(String[] args) {
         open();
     }
 
-    public static void open() {
-        String url1 = "https://www.bilibili.com/";
-//        String url2 = "https://www.douyin.com/user/self";
-        String userAgent = UserAgentUtil.getRandomPc();
-        try (Playwright playwright = Playwright.create();
-             Browser browser = playwright.chromium().launch(BrowserUtil.getLaunchOptions(false))
-        ) {
-            Browser.NewContextOptions contextOptions = new Browser.NewContextOptions().setUserAgent(userAgent);
-            BrowserContext context = browser.newContext(contextOptions);
-            Page page = context.newPage();
-            System.out.println("正在打开Bilibili网页版...");
-            System.out.println("请使用手机扫码登录,登录完成后将鼠标移动至账号头像处");
-            boolean isLoginSuccess = BrowserUtil.goToBySelector(url1, page, "div.bili-avatar", BrowserLogin.maxWaitTimeSec);
+    public static String open() {
+        return LoginFlow.run(new BiliLogin());
+    }
 
-            if (!isLoginSuccess) {
-                System.err.println("登录超时，未检测到登录状态，浏览器关闭！");
-                context.close();
-                browser.close();
-                return;
-            }
-            System.out.println("===== Bilibili登录成功 =====");
-            String userURl = page.getAttribute("a[class='header-entry-avatar']", "href");
+    @Override
+    public CookiePlatform platform() {
+        return CookiePlatform.Bili;
+    }
 
-            userURl = userURl.startsWith("//") ? "https:" + userURl : userURl;
+    @Override
+    public String homeUrl() {
+        return "https://www.bilibili.com/";
+    }
 
-            System.out.println("===== 访问Bilibili个人主页 =====");
-            System.out.println(userURl);
+    @Override
+    public Browser.NewContextOptions contextOptions(String userAgent) {
+        return new Browser.NewContextOptions()
+                .setUserAgent(userAgent)
+                .setLocale("zh-CN")
+                .setTimezoneId("Asia/Shanghai");
+    }
 
-            boolean isUserSuccess = BrowserUtil.goToBySelector(userURl, page, "div[class='nickname']", 30);
-            String user;
-            if (isUserSuccess) {
-                user = getUser(page);
-                System.out.println("\n登录用户：" + user);
-            } else {
-                System.err.println("\n获取用户超时，未检测到页面用户信息");
-                user = System.currentTimeMillis() + "";
-            }
-
-            // 打印完整 Cookie
+    @Override
+    public boolean isLoggedIn(BrowserContext context, Page page) {
+        try {
             List<Cookie> cookies = context.cookies();
-
-            String cookieStr = BrowserUtil.toCookieStr(cookies);
-            System.out.println("用户登录后cookie:" + cookieStr);
-            Path path = BrowserLogin.writeCookieFile(cookieStr, "Bili-" + user);
-            if (path != null) {
-                System.out.println("\n用户cookie信息已保存至：" + path);
+            for (Cookie cookie : cookies) {
+                if ("SESSDATA".equals(cookie.name) && StrUtil.isNotBlank(cookie.value)) {
+                    return true;
+                }
             }
-            // 6. 关闭浏览器
-            browser.close();
-            System.out.println("\n登录信息 获取完成！");
+        } catch (Exception ignored) {
+            // 页面跳转中读取 Cookie 失败，继续看页面元素
+        }
+        try {
+            return page.querySelector("div.bili-avatar") != null;
+        } catch (Exception e) {
+            return false;
         }
     }
 
-
-    public static String getUser(Page page) {
-        String url = page.url();
-        String id = url.substring(url.lastIndexOf("/") + 1);
-        String nickname = page.textContent("div[class='nickname']");
-        String x = nickname + "-" + id;
-        return x;
+    @Override
+    public String extractUser(BrowserContext context, Page page) {
+        try {
+            String userUrl = page.getAttribute("a[class='header-entry-avatar']", "href");
+            if (StrUtil.isBlank(userUrl)) {
+                return null;
+            }
+            if (userUrl.startsWith("//")) {
+                userUrl = "https:" + userUrl;
+            }
+            if (!BrowserUtil.navigatePage(userUrl, page, com.microsoft.playwright.options.WaitUntilState.DOMCONTENTLOADED)) {
+                return null;
+            }
+            Thread.sleep(1200);
+            String id = userUrl.substring(userUrl.lastIndexOf("/") + 1);
+            String nickname = page.textContent("div[class='nickname']");
+            return StrUtil.isBlank(nickname) ? id : nickname.trim() + "-" + id;
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

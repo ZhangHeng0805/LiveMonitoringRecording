@@ -1,6 +1,8 @@
 package cn.zhangheng.kuaishou.websocket;
 
 import cn.hutool.core.util.StrUtil;
+import cn.zhangheng.browser.cookie.CookieJar;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.factory.MyBrowser;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.common.util.TimeSleepUtil;
@@ -168,7 +170,9 @@ public class KuaiShouPlaywrightStatsService {
             String cookie = service.getCookieHeader();
             if (StrUtil.isNotBlank(cookie)) {
                 // 直播间地址可能是 live.kuaishou.cn，Cookie 只设 .kuaishou.com 时页面根本带不上登录态
-                myBrowser.getContent().setCookie(".kuaishou.com", cookie);
+                // 与主 Cookie 池一致时走池（fromJar=true），页面轮换出的新值才会回写
+                boolean fromJar = cookie.equals(CookieJar.get(CookiePlatform.KuaiShou));
+                CookieJar.applyTo(myBrowser.getContent(), CookiePlatform.KuaiShou, fromJar ? null : cookie);
                 myBrowser.getContent().setCookie(".kuaishou.cn", cookie);
             }
             page.navigate(room.getRoomUrl(), new Page.NavigateOptions()
@@ -197,6 +201,8 @@ public class KuaiShouPlaywrightStatsService {
             log.debug("Playwright 读取快手页面状态异常：{}", e.getMessage());
             return null;
         } finally {
+            // 页面轮换出的 Cookie 收回平台主 Cookie 池，其它快手直播间直接复用
+            PlaywrightBrowserFactory.syncCookie("kuaishou-ws-" + room.getRoomKey());
             if (page != null) {
                 myBrowser.closePage(page);
             }
