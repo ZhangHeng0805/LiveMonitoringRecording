@@ -7,6 +7,7 @@ import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.factory.MyBrowser;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.browser.header.BrowserHeader;
+import cn.zhangheng.browser.header.BrowserHeaderStore;
 import cn.zhangheng.browser.util.BrowserUtil;
 import cn.zhangheng.douyin.bean.DouYinRoom;
 import cn.zhangheng.record.WebSocketModel;
@@ -108,7 +109,10 @@ public class DouYinBrowserUtil {
         // 用满了：计数归零，并丢掉房间缓存的游客 Cookie，避免弹幕重连时又拿旧脸去连
         counter.set(0);
         room.setGuestCookie(null);
-        log.info("直播间[{}]游客身份已使用{}次，换一张新的游客脸", room.getId(), used);
+        // 真正换脸：只清 Cookie 不够，上下文的 UA/Client Hints/视口也得换，
+        // 否则新建出来的还是同一张脸，换 Cookie 等于白换
+        BrowserHeader fresh = BrowserHeaderStore.rotate(key);
+        log.info("直播间[{}]游客身份已使用{}次，换一张新的游客脸：{}", room.getId(), used, fresh);
         return true;
     }
 

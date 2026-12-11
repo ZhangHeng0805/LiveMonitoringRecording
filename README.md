@@ -400,6 +400,18 @@ Cookie 里的 `ttwid`、`msToken`、`s_v_web_id` 这些设备 token 是**签发�
 - **链路怎么共用**：上下文由 `header.applyTo(options)` 一次性设 UA/视口/locale/时区/Client Hints；接口抓取用 `header.requestHeaders()` 整批写进请求头（Cookie 单独注入）；弹幕 ws 直连的 UA 取自上下文那份（`browser.getContent().getUserAgent()`）；登录流程（`LoginFlow`）也取平台级身份，登录签发的 Cookie 和之后直播间上下文的 UA 属于同一套指纹。
 - **不再中途轮换 UA**：以前接口链路每 50~100 次请求会重新 `UserAgentUtil.get()` 换一个 UA 而 Cookie 不换，现在 `refresh()` 只重取 Cookie、不动身份（快手接口同样改为固定身份）。
 
+**身份粒度与更新方式**（不是「一个房间一个 header」，是一个上下文 key 一张脸）：
+
+| key | 典型值 | 身份来源 | 什么时候变 |
+| --- | --- | --- | --- |
+| 平台级 | `DouYin` / `KuaiShou` / `Bilibili` | 第一张随机脸，登录脚本与监控共用 | 基本不变；换掉之后老账号 Cookie 的 ttwid 会失配，需要重新登录 |
+| 平台别名 | `DouYin-ws-<账号>`、`DouYin-data-<账号>` | **不单独存**，永远等于平台级 | 跟着平台级一起变 |
+| 游客 | `GuestDouYin-<平台-房间号>` | 每个房间一张独立的随机脸 | 用满 `monitor.douyin.guestRotateTimes` 次自动换一张（`BrowserHeaderStore.rotate`），换脸时 UA / Client Hints / 视口 / 游客 Cookie 一起换 |
+
+- 别名 key 之所以不单独落盘：它们的上下文装的是账号 Cookie，Cookie 里的设备指纹是**平台级那张脸**签发的，单独换脸反而会让「旧 ttwid + 新 UA」对不上；老版本存过的别名条目会在启动读盘时被清掉。
+- 换脸（`rotate`）新取的 UA 会优先避开当前已被别的 key 占用的脸，房间多到超过 UA 池上限（22 条）时才允许重复；`remove(key)` 只在房间被清理时用来删条目，别名 key 调它不会误删平台脸。
+- 同一个房间重建上下文（空闲回收、每日重启、`forceRefresh`）**不会换脸**，这是故意的：UA 跳变会让 Cookie 失效，只有游客「用满次数」这一条路径才换。
+
 ### 仅抓取抖音弹幕
 
 启动后按命令行提示输入即可。注意命令行窗口文字编码问题；Cookie 可直接输入，也可用文件引用形式 `file:douyin-cookie.txt`。**没有账号 Cookie 获取不到礼物信息**。
