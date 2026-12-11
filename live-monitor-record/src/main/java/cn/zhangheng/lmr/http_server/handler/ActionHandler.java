@@ -8,6 +8,7 @@ import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.douyin.browser.DouYinUrlParse;
 import cn.zhangheng.record.activation.TrialState;
+import cn.zhangheng.record.bean.Constant;
 import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.http_server.annotation.OperationLog;
 import cn.zhangheng.record.http_server.router.AnnotationHandler;
@@ -29,6 +30,7 @@ import cn.zhangheng.lmr.FileModeMain;
 import cn.zhangheng.lmr.Main;
 import cn.zhangheng.lmr.bean.RoomFileModel;
 import cn.zhangheng.lmr.bean.RoomJson;
+import cn.zhangheng.lmr.http_server.util.AuthChallenge;
 import cn.zhangheng.lmr.http_server.util.AuthResolvers;
 import cn.zhangheng.lmr.http_server.util.RateLimitResolvers;
 import cn.zhangheng.lmr.service.CpolarToolStarter;
@@ -84,7 +86,38 @@ public class ActionHandler extends AnnotationHandler {
     // ======================= 接口定义（路径/鉴权/限流由注解声明） =======================
 
     /**
-     * 换秘钥令牌：用操作秘钥校验，接口本身必须公开，否则会死循环
+     * 换秘钥令牌前的「挑战码」：一次性 nonce，前端拿它算 HMAC，秘钥本身不上传。
+     * 接口必须公开，否则会死循环。限流与 /auth 共用同一阈值。
+     */
+    @Endpoint(value = "/challenge", auth = AuthPolicy.PUBLIC)
+    @RateLimit(configKey = "server.api.secretTokenPerMinute", limit = 10)
+    public void challenge(RequestContext ctx) {
+        Message<Object> msg = ctx.message();
+        if (rejectBlockedIp(ctx, msg)) {
+            return;
+        }
+        String ip = clientIp(ctx);
+        String nonce = AuthChallenge.issue(ip);
+        JSONObject data = new JSONObject();
+        data.set("nonce", nonce);
+        data.set("ts", System.currentTimeMillis());
+        data.set("ttlMs", AuthChallenge.NONCE_TTL_MS);
+        data.set("algo", "HmacSHA256");
+        data.set("v", 2);
+        msg.setData(data);
+        msg.setMessage("挑战码签发成功");
+    }
+
+    /**
+     * 换秘钥令牌：用操作秘钥校验，接口本身必须公开，否则会死循环。
+     * <p>
+     * 支持两种方式：
+     * <ul>
+     *   <li>v2（推荐，前端默认走这条）：nonce + ts + proof，秘钥不出浏览器，
+     *       令牌也用秘钥派生的流密钥掩码后返回（tokenMasked）；</li>
+     *   <li>v1（兼容）：?actionKey=明文秘钥，默认关闭，
+     *       需要 server.auth.allowLegacyActionKey=true 才放行。</li>
+     * </ul>
      */
     @Endpoint(value = "/auth", auth = AuthPolicy.PUBLIC)
     @RateLimit(configKey = "server.api.secretTokenPerMinute", limit = 10)
@@ -95,18 +128,92 @@ public class ActionHandler extends AnnotationHandler {
             return;
         }
         Map<String, String> query = ctx.query();
-        if (checkActionKey(query, msg)) {
-            long expireSec = ConfigKit.get(Setting.class).getApiExpireSec();
-            String token = JWTUtil.generateApiToken(expireSec, clientIp(ctx), userAgent(ctx));
-            msg.setMessage("秘钥令牌签发成功！");
-            JSONObject data = new JSONObject();
-            data.set("token", token);
-            data.set("type", JWTUtil.API_TOKEN_TYPE);
-            data.set("expireSec", expireSec);
-            data.set("expireAt", System.currentTimeMillis() + expireSec * 1000);
-            msg.setData(data);
+        String nonce = StrUtil.trimToEmpty(query.get("nonce"));
+        String proof = StrUtil.trimToEmpty(query.get("proof"));
+        String version = StrUtil.trimToEmpty(query.get("v"));
+        boolean challengeMode = StrUtil.isNotBlank(nonce) || StrUtil.isNotBlank(proof) || "2".equals(version);
+
+        String matchedKey;
+        if (challengeMode) {
+            long ts = parseLong(query.get("ts"));
+            if (StrUtil.isBlank(nonce) || StrUtil.isBlank(proof) || ts <= 0) {
+                msg.setCode(1);
+                msg.setMessage("验证参数不完整，请刷新页面后重试");
+                return;
+            }
+            // 先消费再验：一次一用，重复提交（含重放）直接失败
+            if (AuthChallenge.consume(nonce) == null) {
+                msg.setCode(1);
+                msg.setMessage("验证已过期，请重新验证");
+                return;
+            }
+            matchedKey = matchActionKey(nonce, ts, proof);
+            if (matchedKey == null) {
+                log.warn("操作秘钥校验失败（challenge）：ip={} ua={}", clientIp(ctx), userAgent(ctx));
+                msg.setCode(1);
+                msg.setMessage("操作秘钥错误！");
+                return;
+            }
         } else {
-            msg.setCode(1);
+            Setting setting = ConfigKit.get(Setting.class);
+            if (!setting.isAllowLegacyActionKey()) {
+                // 明文秘钥通道默认关闭：它会进 URL、历史记录和日志
+                msg.setCode(1);
+                msg.setMessage("当前版本已停用明文秘钥校验，请刷新页面后重试");
+                JSONObject data = new JSONObject();
+                data.set("legacyDisabled", true);
+                msg.setData(data);
+                return;
+            }
+            if (!checkActionKey(query, msg)) {
+                return;
+            }
+            matchedKey = query.get("actionKey");
+        }
+
+        long expireSec = ConfigKit.get(Setting.class).getApiExpireSec();
+        String token = JWTUtil.generateApiToken(expireSec, clientIp(ctx), userAgent(ctx));
+        msg.setMessage("秘钥令牌签发成功！");
+        JSONObject data = new JSONObject();
+        data.set("type", JWTUtil.API_TOKEN_TYPE);
+        data.set("expireSec", expireSec);
+        data.set("expireAt", System.currentTimeMillis() + expireSec * 1000);
+        if (challengeMode) {
+            // 令牌不明文下发：只有掌握操作秘钥的一方才能解出
+            data.set("tokenMasked", AuthChallenge.maskToken(matchedKey, nonce, token));
+            data.set("nonce", nonce);
+            data.set("v", 2);
+        } else {
+            data.set("token", token);
+        }
+        msg.setData(data);
+    }
+
+    /**
+     * 用当前/历史秘钥依次校验 proof，返回命中的那把秘钥（掩码必须用同一把）
+     */
+    private static String matchActionKey(String nonce, long ts, String proof) {
+        String current = Constant.deviceUniqueId;
+        if (StrUtil.isNotBlank(current)
+                && AuthChallenge.safeEquals(AuthChallenge.proof(current, nonce, ts), proof)) {
+            return current;
+        }
+        String legacy = Constant.legacyDeviceUniqueId();
+        if (StrUtil.isNotBlank(legacy) && !legacy.equals(current)
+                && AuthChallenge.safeEquals(AuthChallenge.proof(legacy, nonce, ts), proof)) {
+            return legacy;
+        }
+        return null;
+    }
+
+    private static long parseLong(String value) {
+        if (StrUtil.isBlank(value)) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return 0L;
         }
     }
 
@@ -279,7 +386,7 @@ public class ActionHandler extends AnnotationHandler {
         }
         log.warn("已拒绝黑名单 IP {} 获取令牌：{}", ip, ctx.routePath());
         msg.setCode(1);
-        msg.setMessage("当前 IP（" + ip + "）已被限制获取令牌");
+        msg.setMessage("当前 IP（" + ip + "）已被限制, 暂时无法获取服务!");
         // data.blocked 让前端区分「秘钥输错」和「来源被拉黑」：前者可重试，后者换秘钥也没用
         JSONObject data = new JSONObject();
         data.set("blocked", true);

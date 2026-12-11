@@ -5,6 +5,8 @@ server.runMode=FILE
 server.auth.publicTokenEnabled=true
 #普通令牌有效期（秒），默认 30 分钟
 server.auth.publicTokenExpireSec=1800
+#明文秘钥校验（action/auth?actionKey=明文）是否放行：true=与挑战-响应并存，兼容老页面/脚本；false=只认挑战-响应
+server.auth.allowLegacyActionKey=true
 #普通令牌签发每IP每分钟次数（0为不限）
 server.api.publicTokenPerMinute=30
 #作品解析每IP每分钟次数（0为不限）

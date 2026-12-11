@@ -120,13 +120,13 @@
 - 示例
 
   ```bash
-  java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.FileModeMain ./room
+  java -cp live-monitor-record-3.7.2.jar cn.zhangheng.lmr.FileModeMain ./room
   ```
 
 - Windows 后台启动（无命令窗口）
 
   ```bash
-  start "middle" javaw -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.FileModeMain ./room
+  start "middle" javaw -cp live-monitor-record-3.7.2.jar cn.zhangheng.lmr.FileModeMain ./room
   ```
 
   ![Windows启动脚本命令](image/Snipaste_2026-01-05_17-46-59.png)
@@ -134,7 +134,7 @@
 - Windows 启动脚本（个人使用的完整命令）
 
   ```bash
-  start "live-monitor-record" javaw -Xms256m -Xmx512m -Dsun.java2d.d3d=false -Dsun.java2d.noddraw=true -Dsun.awt.disablegrab=true -Dsun.awt.noerasebackground=true -Dsun.awt.enableExtraMouseInfo=false -Djava.awt.suppressSwingDropSupport=true -Dfile.encoding=utf-8 -Dcom.sun.management.jmxremote -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.FileModeMain ./room
+  start "live-monitor-record" javaw -Xms256m -Xmx512m -Dsun.java2d.d3d=false -Dsun.java2d.noddraw=true -Dsun.awt.disablegrab=true -Dsun.awt.noerasebackground=true -Dsun.awt.enableExtraMouseInfo=false -Djava.awt.suppressSwingDropSupport=true -Dfile.encoding=utf-8 -Dcom.sun.management.jmxremote -cp live-monitor-record-3.7.2.jar cn.zhangheng.lmr.FileModeMain ./room
   ```
 
 > `-Dcom.sun.management.jmxremote` 会开启 JMX，可用 JConsole 查看各房间的监听与录制状态。
@@ -172,7 +172,7 @@
 > **停止运行说明：**
 >
 > 1. **退出整个程序** —— 监控界面右上角的电源按钮（刷新按钮右侧）：点击后先二次确认，再输入**操作秘钥**（即设备标识 ID，与页面其它操作同一套秘钥），校验通过后程序按「停全部监听 → 关浏览器 → 收线程池 → 停 HTTP/cpolar 服务」顺序优雅退出；
-> 2. **接口方式退出** —— `action/exit` 是私密接口，先用 `GET action/auth?actionKey=<设备标识 ID>` 换取秘钥令牌，再带 `Authorization: Bearer <令牌>` 调用 `GET/POST action/exit`，适合远程或脚本调用；
+> 2. **接口方式退出** —— `action/exit` 是私密接口，先按 v2 挑战-响应换秘钥令牌（`action/challenge` 取 nonce → 本地 HMAC-SHA256 算 proof → `action/auth?v=2&nonce=&ts=&proof=`，拿掩码令牌本地解出），再带 `Authorization: Bearer <令牌>` 调用 `GET/POST action/exit`，适合远程或脚本调用；明文 `?actionKey=` 通道默认保留以兼容老脚本（`server.auth.allowLegacyActionKey=false` 可关闭）；
 > 3. **只停单个房间** —— 托盘菜单「退出监听」，进程继续待命，可随时再新增或恢复监听；
 > 4. 使用 FFmpeg 录制时，**优先用界面/接口正常退出**，直接 `taskkill` 结束 JVM 可能残留 `ffmpeg.exe` 子进程。
 
@@ -183,7 +183,7 @@
 - 设备标识 ID 获取：
 
   ```bash
-  java -cp live-monitor-record-3.7.1.jar cn.zhangheng.record.activation.ActivationUtil
+  java -cp live-monitor-record-3.7.2.jar cn.zhangheng.record.activation.ActivationUtil
   pause
   ```
 
@@ -275,7 +275,7 @@
   - **陌生人打开页面就能看到实时监视面板**（房间列表、直播/录制状态、观众统计），不会一进来就被要求输秘钥；录制路径、Cookie、通知地址等隐私字段对匿名访问自动隐藏
   - 真正需要秘钥的是**敏感操作**：新增/修改/删除房间、开始或停止监听、关闭浏览器实例、录制文件下载、监听回收站、退出程序——点这些按钮时才会弹「操作验证」，输入秘钥后勾选「记住秘钥」即可；刷新房间属只读操作，普通令牌即可完成
   - 抖音作品解析页（`api/videoParsing`）需要普通令牌，页面会自动获取；同一 IP 每分钟最多 3 次（`server.api.parsePerMinute` 可调，`0` 为不限），超限会提示「解析请求过于频繁，请 N 秒后再试」
-  - 接口按三级鉴权：**公开**（页面、`info/*`、埋点）不需要令牌；**普通**（房间列表、刷新、链接解析、抖音作品解析）用 `action/token` 公开签发的普通令牌；**私密**（写操作、录制文件、回收站、埋点日志、退出）必须用 `action/auth?actionKey=<设备标识 ID>` 换取的秘钥令牌
+  - 接口按三级鉴权：**公开**（页面、`info/*`、埋点）不需要令牌；**普通**（房间列表、刷新、链接解析、抖音作品解析）用 `action/token` 公开签发的普通令牌；**私密**（写操作、录制文件、回收站、埋点日志、退出）必须用 `action/challenge` + `action/auth?v=2` 挑战-响应换取的秘钥令牌（秘钥只在浏览器本地算 HMAC，不上链）
   - 普通令牌有效期 30 分钟（`server.auth.publicTokenExpireSec` 可调），秘钥令牌有效期 2 小时（`server.api.expireSec` 可调），页面都会自动续期
   - 想彻底关闭公开签发（普通接口也必须先换秘钥令牌），在 `xxxr.setting` 里设 `server.auth.publicTokenEnabled=false`
   - 跨站场景靠 `Authorization: Bearer` 令牌鉴权，不依赖 Cookie，因此浏览器拦截第三方 Cookie 也不影响使用

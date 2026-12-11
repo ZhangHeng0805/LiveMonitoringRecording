@@ -151,7 +151,7 @@ java -cp live-monitor-record-x.x.jar cn.zhangheng.lmr.FileModeMain ./room
 示例：
 
 ```bash
-java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.FileModeMain ./room
+java -cp live-monitor-record-3.7.2.jar cn.zhangheng.lmr.FileModeMain ./room
 ```
 
 **命令行单房间模式**
@@ -163,7 +163,7 @@ java -cp live-monitor-record-x.x.jar cn.zhangheng.lmr.Main [直播间ID] [是否
 示例：
 
 ```bash
-java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.Main 622216334529 true DouYin
+java -cp live-monitor-record-3.7.2.jar cn.zhangheng.lmr.Main 622216334529 true DouYin
 ```
 
 <details>
@@ -191,7 +191,7 @@ java -cp live-monitor-record-3.7.1.jar cn.zhangheng.lmr.Main 622216334529 true D
 
 **免安装发行版（给不需要自己装 Java 的人）**
 
-`dist/星曦向荣直播监听-3.7.1-win64.zip` 是可直接分发的绿色包：解压后双击 `直播监听.exe` 即可运行，内置 JRE8、ffmpeg、fat jar 与配置模板，目标机器不需要安装 Java。压缩包不含 `tools` 目录（激活工具涉及私钥，单独分发），解压后也没有 `activation.trialDays` 配置项，试用期默认 7 天。
+`dist/星曦向荣直播监听-3.7.2-win64.zip` 是可直接分发的绿色包：解压后双击 `直播监听.exe` 即可运行，内置 JRE8、ffmpeg、fat jar 与配置模板，目标机器不需要安装 Java。压缩包不含 `tools` 目录（激活工具涉及私钥，单独分发），解压后也没有 `activation.trialDays` 配置项，试用期默认 7 天。
 
 - 启动器行为：定位内置 jre 与 `lib` 下的 jar（不写死版本）、单实例检查（已在运行则提示并打开面板）、首次缺少 Playwright 浏览器时询问并自动安装、stdout/stderr 落 `logs/launcher.log`，异常用弹窗提示而不是静默退出。
 - 进程显示：真正干活的 JVM 由 `jre/bin/直播监听内核.exe`（`javaw.exe` 的副本，已用 rcedit 写入中文版本信息与图标）拉起，任务管理器里显示为“直播监听内核 / 星曦向荣直播监听内核”，不再显示 javaw 或 JDK 字样；`javaw.exe` 仍保留在 jre 里作为兜底。
@@ -367,7 +367,7 @@ pause
 程序默认**常驻**：所有监听结束（下播、停止监控）后不再自动退出，网页服务与接口继续运行，可以随时再新增或恢复监听。
 
 1. **网页「退出程序」（推荐）**：监控界面右上角的电源按钮，需二次确认并输入**操作秘钥**（即设备唯一 ID，与页面其它操作同一套秘钥）；确认后程序按「停监听 → 关浏览器 → 收线程池 → 停 HTTP/cpolar 服务」的顺序优雅退出。用 FFmpeg 录制时建议走这个入口，直接 `taskkill` 结束 JVM 可能残留 `ffmpeg.exe`。
-2. **接口调用**：`action/exit` 是私密接口，先 `GET action/auth?actionKey=<设备唯一ID>` 换秘钥令牌，再带 `Authorization: Bearer <令牌>` 调用 `GET/POST action/exit`。适合远程或脚本调用。
+2. **接口调用**：`action/exit` 是私密接口，先按 v2 挑战-响应换秘钥令牌（`action/challenge` 取 nonce → 本地 HMAC-SHA256 算 proof → `action/auth?v=2&nonce=&ts=&proof=`，拿掩码令牌本地解出），再带 `Authorization: Bearer <令牌>` 调用 `GET/POST action/exit`。适合远程或脚本调用；明文 `?actionKey=` 通道为兼容老脚本默认保留，可把 `server.auth.allowLegacyActionKey` 置 `false` 关闭。
 3. **托盘「退出监听」**：只结束当前房间的监听，进程继续常驻（`COMMAND` 模式除外）。
 4. **强制结束**：`taskkill /f /im javaw.exe`，仅在前几种方式失效时使用，结束后需检查是否有残留的 `ffmpeg.exe` / `chromium` 进程。
 
@@ -404,14 +404,14 @@ pause
 | ------------ | ----- | ---------------------------------------- | ---------------------------------------- |
 | 公开 `PUBLIC`  | 不需要令牌 | —                                        | 页面/脚本/皮肤、`action/token`、`action/auth`、`client-info`（埋点，仅 `POST`） |
 | 普通 `NORMAL`  | 普通令牌  | `action/token` 公开签发，无需秘钥                 | `info/getThread`（线程池与监听上限）、`api/rooms`（返回体自动脱敏）、`api/videoParsing`（抖音作品解析）、`action/refresh`、`action/parseDouYinLink` |
-| 私密 `PRIVATE` | 秘钥令牌  | `action/auth?actionKey=<设备标识ID>` 用操作秘钥换取 | `action/*` 写操作（监听/录制/新增/删除/设置/浏览器/退出）、`fileRes/*`、`room-recycle/*`、`client-info/log`、`config/*` |
+| 私密 `PRIVATE` | 秘钥令牌  | `action/challenge` + `action/auth?v=2`（挑战-响应）用操作秘钥换取 | `action/*` 写操作（监听/录制/新增/删除/设置/浏览器/退出）、`fileRes/*`、`room-recycle/*`、`client-info/log`、`config/*` |
 
 秘钥令牌也能访问普通接口；普通令牌访问私密接口一律 403。页面本身可公开分享，陌生人拿到普通令牌即可看实时面板，但敏感字段已脱敏。
 
 **令牌怎么来的**
 
 1. 普通令牌：`GET action/token` → `{token, type:"public", expireSec, expireAt}`，有效期 `server.auth.publicTokenExpireSec`（默认 1800 秒），按来源 IP 限流 `server.api.publicTokenPerMinute`（默认 30 次/分钟，`0` 为不限）；
-2. 秘钥令牌：`GET action/auth?actionKey=<设备标识ID>` → `{token, type:"api", expireSec, expireAt}`，有效期 `server.api.expireSec`（默认 7200 秒），按来源 IP 限流 `server.api.secretTokenPerMinute`（默认 10 次/分钟，`0` 为不限）；
+2. 秘钥令牌（v2 挑战-响应，秘钥不出浏览器）：`GET action/challenge` 取一次性 nonce（30 秒有效、用后即焚）→ 本地算 `proof = hex(HMAC-SHA256(秘钥, nonce + "." + ts))` → `GET action/auth?v=2&nonce=&ts=&proof=`，响应只给掩码令牌 `tokenMasked`（`base64(令牌 XOR keystream)`，keystream 由 `HMAC-SHA256(秘钥, nonce + ".tk." + i)` 派生），前端用同一把秘钥解回 `{type:"api", expireSec, expireAt}`。有效期 `server.api.expireSec`（默认 7200 秒），按来源 IP 限流 `server.api.secretTokenPerMinute`（默认 10 次/分钟，`0` 为不限）。老式 `GET action/auth?actionKey=<设备标识ID>` 会明文暴露秘钥，为兼容老页面/老脚本默认仍放行（`server.auth.allowLegacyActionKey`，默认 `true`），确认无老客户端后可置 `false` 关掉；
 3. 两种令牌都由 `JWT` 签发，前端缓存在 `localStorage`（跨页面、跨标签页共享），接口调用剩不足 60 秒、文件 URL 剩不足 5 分钟才续期；
 4. 续期前先在 `localStorage` 抢一把软锁（`lmr.api.renewLock.<kind>`，TTL 15 秒），抢到才真的去签发，抢不到就最多等 4 秒读取别的标签页刚写进来的令牌，避免多开几个页面各自签一份、把签发限流和注册表挤爆；
 5. 普通接口用普通令牌访问，失败/被拒时自动升级秘钥令牌；私密接口弹「操作验证」输入框，用刚输入的秘钥换取秘钥令牌（同一把秘钥不会重复弹框）；
@@ -652,7 +652,8 @@ refresh.health.stallTimeoutSec=180
 | `server.auth.publicTokenEnabled`         |  —   | true                                     | 是否允许公开签发普通令牌；设 `false` 后普通接口也必须先换秘钥令牌    |
 | `server.auth.publicTokenExpireSec`       |  —   | 1800                                     | 普通令牌有效期（秒），模板未列出需手动添加                    |
 | `server.api.publicTokenPerMinute`        |  —   | 30                                       | 普通令牌签发限流：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
-| `server.api.secretTokenPerMinute`        |  —   | 10                                       | 秘钥令牌签发限流（`action/auth`）：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
+| `server.api.secretTokenPerMinute`        |  —   | 10                                       | 秘钥令牌签发限流（`action/challenge`、`action/auth`）：同一 IP 每分钟最多次数，`0` 为不限，模板未列出需手动添加 |
+| `server.auth.allowLegacyActionKey`       |  —   | true                                     | 明文秘钥校验 `action/auth?actionKey=xxx` 是否放行；默认开启以兼容老页面/脚本，设为 `false` 后只认挑战-响应，秘钥不再进 URL、历史、Referer 与日志 |
 | `server.api.parsePerMinute`              |  —   | 3                                        | 抖音作品解析限流：同一 IP 每分钟最多调用次数，`0` 为不限，模板未列出需手动添加 |
 | `server.api.speedTestPerMinute`          |  —   | 6                                        | 带宽测速限流：同一 IP 每分钟最多测速次数，`0` 为不限           |
 | `server.api.clientInfoPerMinute`         |  —   | 60                                       | 埋点上报限流（`client-info`）：同一 IP 每分钟最多次数，`0` 为不限 |

@@ -70,6 +70,16 @@ public class Setting {
     private long publicTokenExpireSec = Constant.publicTokenExpireSec;
 
     /**
+     * 是否允许「明文操作秘钥」校验（action/auth?actionKey=xxx）
+     * 默认开启：兼容老页面、老脚本和第三方调用方，明文与挑战-响应两条路并存；
+     * 新前端始终走挑战-响应（nonce + HMAC proof），秘钥不上传。
+     * 确认没有老客户端后再设为 false，明文秘钥就不会再进 URL、历史、Referer 和代理日志。
+     */
+    @JmxAttribute(desc = "允许明文秘钥校验（兼容老客户端）")
+    @PropertyValue("server.auth.allowLegacyActionKey")
+    private boolean allowLegacyActionKey = true;
+
+    /**
      * 普通令牌签发接口的限流阈值（每个来源 IP 每分钟允许次数，0 表示不限制）
      */
     @JmxAttribute(desc = "普通令牌签发每IP每分钟次数（0为不限）")

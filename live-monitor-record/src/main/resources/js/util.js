@@ -267,6 +267,40 @@ function extractActionKey(url) {
 }
 
 /**
+ * 去掉地址里的 actionKey 参数：
+ * 秘钥只在本地当「预设秘钥」参与换取令牌，绝不随请求发出，
+ * 否则会进浏览器历史、Referer、反向代理日志和后端 operations.log。
+ * @param {string} url
+ * @returns {string}
+ */
+function stripActionKeyParam(url) {
+    const s = String(url || "");
+    if (s.indexOf("actionKey") < 0) return s;
+    return s
+        .replace(/([?&])actionKey=[^&#]*/g, "$1")
+        .replace(/\?&/g, "?")
+        .replace(/&&+/g, "&")
+        .replace(/[?&]+(?=#|$)/, "");
+}
+
+/**
+ * 从参数对象里摘出 actionKey（GET 会拼进 URL、POST 会进请求体，两者都不该上线）
+ * @param {Object} params
+ * @returns {{presetKey: string, params: Object, changed: boolean}}
+ */
+function pickActionKey(params) {
+    const result = {presetKey: "", params: params, changed: false};
+    if (!params || typeof params !== "object" || Array.isArray(params)) return result;
+    if (!Object.prototype.hasOwnProperty.call(params, "actionKey")) return result;
+    const copy = Object.assign({}, params);
+    result.presetKey = copy.actionKey ? String(copy.actionKey) : "";
+    delete copy.actionKey;
+    result.params = copy;
+    result.changed = true;
+    return result;
+}
+
+/**
  * 带令牌的 fetch，按接口规则决定行为（与后端三级鉴权对应）：
  *   public  ：直接匿名请求，不带头、永不弹框
  *   normal  ：带普通令牌（公开接口自动获取）；被 403 时先换普通令牌，
@@ -276,10 +310,14 @@ function extractActionKey(url) {
  * @param {string} url
  * @param {RequestInit} [options]
  * @param {string} [authMode] 显式指定 public | normal | private，省略则按规则表匹配
+ * @param {string} [presetKey] 调用方已收集到的操作秘钥（只在本地参与换令牌，不上传）
  * @returns {Promise<Response>}
  */
-async function authFetch(url, options, authMode) {
+async function authFetch(url, options, authMode, presetKey) {
     options = options || {};
+    // 安全：URL 上的 actionKey 只当预设秘钥用，发出去之前摘掉
+    const preset = presetKey || extractActionKey(url);
+    if (preset) url = stripActionKeyParam(url);
     let mode = resolveApiAuthMode(url, authMode);
     const exec = async function (token) {
         const headers = Object.assign({}, options.headers || {});
@@ -301,9 +339,9 @@ async function authFetch(url, options, authMode) {
             } catch (e) {
                 remembered = "";
             }
-            if (remembered) {
+            if (remembered || preset) {
                 try {
-                    secret = await ensureSecretToken(false);
+                    secret = await ensureSecretToken(false, preset || undefined);
                 } catch (e) {
                     secret = null;
                 }
@@ -327,10 +365,9 @@ async function authFetch(url, options, authMode) {
 
     // 2) 私密接口：先用秘钥令牌，被拒则清掉重换一次
     if (mode === API_AUTH_MODE.PRIVATE) {
-        // 操作确认框刚输入的秘钥通常随 actionKey 参数带在 URL 上，直接拿它换令牌，避免二次弹框
-        const presetKey = extractActionKey(url);
+        // 操作确认框刚输入的秘钥已经摘到 preset 里，直接拿它换令牌，避免二次弹框
         let token = isTokenValid(TOKEN_KIND.SECRET) ? readToken(TOKEN_KIND.SECRET).token : null;
-        if (!token) token = await ensureSecretToken(false, presetKey);
+        if (!token) token = await ensureSecretToken(false, preset || undefined);
         const res = await exec(token);
         if (!needAuth(res)) {
             // 私密操作已用秘钥令牌成功执行，说明本次会话确实持有有效秘钥：
@@ -339,7 +376,7 @@ async function authFetch(url, options, authMode) {
             return res;
         }
         clearToken(TOKEN_KIND.SECRET);
-        const retry = await exec(await ensureSecretToken(true, presetKey));
+        const retry = await exec(await ensureSecretToken(true, preset || undefined));
         if (!needAuth(retry)) markSecretVerified();
         return retry;
     }
@@ -371,11 +408,11 @@ async function authFetch(url, options, authMode) {
     }
 
     // 普通令牌仍不够（该接口实际是私密接口）：升级秘钥令牌
-    const secret = await ensureSecretToken(false, extractActionKey(url));
+    const secret = await ensureSecretToken(false, preset || undefined);
     res = await exec(secret);
     if (!needAuth(res)) return res;
     clearToken(TOKEN_KIND.SECRET);
-    return exec(await ensureSecretToken(true, extractActionKey(url)));
+    return exec(await ensureSecretToken(true, preset || undefined));
 }
 
 /**
@@ -550,9 +587,17 @@ async function getRequest(path, params, timeoutMs, authMode) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), limit); // 默认 10 秒，可按接口放宽
     try {
+        // 安全：参数里的 actionKey 只当预设秘钥用，不拼进 URL
+        let preset = "";
+        const picked = pickActionKey(params);
+        if (picked.changed) {
+            preset = picked.presetKey;
+            params = picked.params;
+        }
         let requestParam = "";
         if (params) {
-            requestParam = `?${objectToUrlParams(params)}`;
+            const query = objectToUrlParams(params);
+            if (query) requestParam = `?${query}`;
         }
         path = path.startsWith("/") ? path.substring(1) : path;
         let root = window.MainUrl ? window.MainUrl : "";
@@ -563,7 +608,7 @@ async function getRequest(path, params, timeoutMs, authMode) {
             method: "GET",
             // 同源时仍可携带 Cookie 会话（跨站浏览器会自动忽略）
             credentials: "include"
-        }, authMode);
+        }, authMode, preset || undefined);
         if (res.status === 401 || res.status === 403) {
             throw new Error("鉴权失败，请重新输入操作秘钥");
         }
@@ -641,6 +686,14 @@ async function postRequest(path, params, timeoutMs, authMode) {
         const root = window.MainUrl ?? "";
         const url = `${root}${path}`;
 
+        // 安全：请求体里的 actionKey 只当预设秘钥用，不发给服务端
+        let preset = "";
+        const picked = pickActionKey(params);
+        if (picked.changed) {
+            preset = picked.presetKey;
+            params = picked.params;
+        }
+
         // 只序列化一次参数
         let body;
         if (params !== undefined && params !== null) {
@@ -656,7 +709,7 @@ async function postRequest(path, params, timeoutMs, authMode) {
                 "Content-Type": "application/json"
             },
             body
-        }, authMode);
+        }, authMode, preset || undefined);
 
         if (res.status === 401 || res.status === 403) {
             throw new Error("鉴权失败，请重新输入操作秘钥");
