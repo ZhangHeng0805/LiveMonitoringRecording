@@ -6,6 +6,8 @@ import cn.hutool.json.JSONConfig;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.browser.bean.BrowserAPI;
+import cn.zhangheng.browser.cookie.CookieJar;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.exception.PlaywrightExceptionParser;
 import cn.zhangheng.browser.factory.MyBrowser;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
@@ -312,26 +314,27 @@ public class DouYinVideoParse {
 
     /**
      * 抖音作品页需要登录态才稳定返回详情，缺失 Cookie 时接口常见「200 + 空 body」。
-     * 这里把配置里的抖音 Cookie 注入到 douyin / iesdouyin 两个域，失败不影响主流程。
+     * <p>
+     * 统一走 {@link CookieJar}：优先用平台 Cookie 池（登录脚本那份）；池里为空时把配置里的内联
+     * Cookie 当作种子放进池里，这样页面轮换出的 ttwid/msToken 也能回写，下次解析直接用新的。
      */
     private static synchronized void applyDouyinCookie(MyBrowser myBrowser) {
         try {
-            if (myBrowser.getContent().getCookie() != null) return;
-            Setting setting = ConfigKit.get(Setting.class);
-            String cookie = setting == null ? null : setting.getCookieDouYin();
-            cookie = Setting.parseCookie(cookie);
-            if (StrUtil.isBlank(cookie)) {
+            CookiePlatform platform = CookiePlatform.DouYin;
+            if (StrUtil.isBlank(CookieJar.get(platform))) {
+                Setting setting = ConfigKit.get(Setting.class);
+                String configured = setting == null ? null : Setting.parseCookie(setting.getCookieDouYin());
+                if (StrUtil.isNotBlank(configured)) {
+                    // 只放内存，不落盘：配置里本来就是用户自己维护的那份
+                    CookieJar.put(platform, configured, null, false);
+                    log.debug("作品解析：已把配置中的抖音 Cookie 作为种子放入 Cookie 池");
+                }
+            }
+            if (StrUtil.isBlank(CookieJar.get(platform))) {
                 log.debug("未配置抖音 Cookie，作品解析以游客态进行，可能被风控");
                 return;
             }
-            for (String host : new String[]{"www.douyin.com", "www.iesdouyin.com", "douyin.com"}) {
-                try {
-                    myBrowser.getContent().setCookie(host, cookie);
-                } catch (Exception ignored) {
-                    // 单个域注入失败不影响其它域
-                }
-            }
-            log.debug("已注入抖音 Cookie（长度 {}）", cookie.length());
+            CookieJar.applyTo(myBrowser.getContent(), platform, null);
         } catch (Exception e) {
             log.warn("注入抖音 Cookie 失败，继续无 Cookie 解析：{}", e.getMessage());
         }

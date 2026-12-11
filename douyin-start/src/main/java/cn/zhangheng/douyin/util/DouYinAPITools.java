@@ -2,8 +2,11 @@ package cn.zhangheng.douyin.util;
 
 import cn.hutool.core.text.UnicodeUtil;
 import cn.hutool.core.util.RandomUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import cn.zhangheng.browser.cookie.CookieJar;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.common.util.UserAgentUtil;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import cn.zhangheng.record.util.HttpHeaderUtil;
@@ -15,6 +18,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * @author: ZhangHeng
@@ -29,6 +33,12 @@ public class DouYinAPITools {
     private final HttpHeaderUtil headerUtil;
     private final AtomicInteger count = new AtomicInteger(0);
     private static final UserAgentUtil userAgentUtil = UserAgentUtil.create(true);
+    /**
+     * 登录 Cookie 只做兜底：全局限制重试频率，避免几十个房间同时被拦时
+     * 一起拿同一个账号的登录态去打接口，反倒把账号送进风控。
+     */
+    private static final AtomicLong LAST_POOL_AT = new AtomicLong(0);
+    private static final long POOL_MIN_INTERVAL_MS = 5_000L;
     private int refreshCount;
 
     public int getCount() {
@@ -50,9 +60,56 @@ public class DouYinAPITools {
         return null;
     }
 
-    public String fetchBody(String url) {
-        String cookieStr = cookie + "; __ac_nonce=0123407cc00a9e438deb4; msToken=" + msToken();
-        headerUtil.setCookie(cookieStr);
+    /**
+     * 抓页面正文。
+     * <p>
+     * Cookie 策略：<b>默认用游客 Cookie</b>（首页现场取的那份，免费、不影响账号）；
+     * 只有游客态被拦（空 body / 验证页，正文里不含房间数据）时，才临时拿 Cookie 池里的
+     * 登录态重试一次。登录 Cookie 用得越少，账号被风控的概率越低，所以不做「全程登录态」。
+     */
+    public synchronized String fetchBody(String url) {
+        String body = doFetch(url, cookie);
+        if (!blocked(body)) {
+            return body;
+        }
+        String guest = cookie;
+        String poolCookie = CookieJar.get(CookiePlatform.DouYin);
+        if (StrUtil.isBlank(poolCookie) || poolCookie.equals(guest)) {
+            log.debug("游客 Cookie 被拦截，且 Cookie 池里没有可用的登录态，保持游客结果");
+            return body;
+        }
+        long now = System.currentTimeMillis();
+        long last = LAST_POOL_AT.get();
+        if (now - last < POOL_MIN_INTERVAL_MS) {
+            log.debug("登录 Cookie 兜底冷却中（还剩 {}ms），本次维持游客结果",
+                    POOL_MIN_INTERVAL_MS - (now - last));
+            return body;
+        }
+        if (!LAST_POOL_AT.compareAndSet(last, now)) {
+            return body;
+        }
+        log.info("游客 Cookie 被拦截，改用登录 Cookie 重试一次（仅在拦截时触发）");
+        String retry = doFetch(url, poolCookie);
+        if (!blocked(retry)) {
+            return retry;
+        }
+        return body;
+    }
+
+    /**
+     * 真正的请求与解析；cookieBase 只影响本次请求头，不改变字段 cookie（游客 Cookie 仍是默认值）
+     */
+    private String doFetch(String url, String cookieBase) {
+        // 注意别再写成 cookie + "..."：cookie 为 null 时会拼出 "null; __ac_nonce=..."
+        StringBuilder cookieStr = new StringBuilder();
+        if (StrUtil.isNotBlank(cookieBase)) {
+            cookieStr.append(cookieBase.trim());
+            if (!cookieBase.trim().endsWith(";")) {
+                cookieStr.append("; ");
+            }
+        }
+        cookieStr.append("__ac_nonce=0123407cc00a9e438deb4; msToken=").append(msToken());
+        headerUtil.setCookie(cookieStr.toString());
         try (Response response = OkHttpUtil.getResponse(url, headerUtil.getHeaders())) {
             Map<String, String> query = OkHttpUtil.streamExtractSegments(response, Arrays.asList(
                     new OkHttpUtil.SegmentRule("title", "<title>", "</title>", 1),
@@ -73,6 +130,16 @@ public class DouYinAPITools {
             }
         }
         return "";
+    }
+
+    /**
+     * 是否被拦：空 body、缺标题、或正文里没有直播间/作品数据结构（验证码、风控页都属于这种）
+     */
+    private boolean blocked(String body) {
+        if (StrUtil.isBlank(body) || body.length() < 500) {
+            return true;
+        }
+        return !body.contains("roomStore") && !body.contains("homeStore") && !body.contains("noteStore");
     }
 
     private void refresh() {
