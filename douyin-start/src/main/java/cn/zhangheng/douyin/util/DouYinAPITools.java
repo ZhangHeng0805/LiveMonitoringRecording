@@ -9,6 +9,7 @@ import cn.zhangheng.browser.cookie.CookieJar;
 import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.header.BrowserHeader;
 import cn.zhangheng.browser.header.BrowserHeaderStore;
+import cn.zhangheng.douyin.browser.DouYinAccountPool;
 import cn.zhangheng.record.bean.Room;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
 import cn.zhangheng.record.util.HttpHeaderUtil;
@@ -46,6 +47,12 @@ public class DouYinAPITools {
      */
     private static final AtomicLong LAST_POOL_AT = new AtomicLong(0);
     private static final long POOL_MIN_INTERVAL_MS = 5_000L;
+    /**
+     * 账号级冷却：某个账号兜底失败（仍被拦）就冷 10 分钟，别反复拿同一个号去试探风控。
+     * 全局 5 秒限速只防「并发」，防不住「同一个号被不同房间轮流打」。
+     */
+    private static final long ACCOUNT_COOLDOWN_MS = 10 * 60_000L;
+    private static final Map<String, Long> ACCOUNT_COOLING = new java.util.concurrent.ConcurrentHashMap<>();
     /**
      * 进程级游客 Cookie：按 UA 分开缓存。游客 Cookie 里的 ttwid 和签发它的 UA 是一套指纹，
      * 换个 UA 就得重新取一份，不能拿 A 脸的 Cookie 配 B 脸的请求头。
@@ -146,9 +153,9 @@ public class DouYinAPITools {
             return body;
         }
         String guest = cookie;
-        String poolCookie = CookieJar.get(CookiePlatform.DouYin);
-        if (StrUtil.isBlank(poolCookie) || poolCookie.equals(guest)) {
-            log.debug("游客 Cookie 被拦截，且 Cookie 池里没有可用的登录态，保持游客结果");
+        String poolCookie = pickLoginCookie(guest);
+        if (StrUtil.isBlank(poolCookie)) {
+            log.debug("游客 Cookie 被拦截，但没有可用的空闲账号（占用中/冷却中/未登录），保持游客结果");
             return body;
         }
         long now = System.currentTimeMillis();
@@ -161,12 +168,56 @@ public class DouYinAPITools {
         if (!LAST_POOL_AT.compareAndSet(last, now)) {
             return body;
         }
-        log.info("游客 Cookie 被拦截，改用登录 Cookie 重试一次（仅在拦截时触发）");
+        log.info("游客 Cookie 被拦截，改用空闲账号 Cookie 重试一次（仅在拦截时触发）");
         String retry = doFetch(url, poolCookie);
         if (!blocked(retry)) {
             return retry;
         }
+        // 账号也被拦：冷 10 分钟，期间不再拿它去兜底
+        String accountId = CookiePlatform.DouYin.accountId(poolCookie);
+        if (StrUtil.isNotBlank(accountId)) {
+            ACCOUNT_COOLING.put(accountId, now + ACCOUNT_COOLDOWN_MS);
+            log.warn("账号[{}]接口兜底仍被拦截，冷却 {} 分钟后再用", accountId, ACCOUNT_COOLDOWN_MS / 60_000L);
+        }
         return body;
+    }
+
+    /**
+     * 选一个可以拿去兜底的登录账号：
+     * 优先 Cookie 池里最新那份，其次账号池里任意一个；跳过
+     * <ul>
+     *   <li>正在被直播间租用（弹幕）的账号 —— 同账号同时「看播 + 调接口」最容易被判异常；</li>
+     *   <li>兜底失败进入冷却的账号；</li>
+     *   <li>游客 Cookie 本身（没有 accountId）。</li>
+     * </ul>
+     */
+    private static String pickLoginCookie(String guestCookie) {
+        long now = System.currentTimeMillis();
+        String poolCookie = CookieJar.get(CookiePlatform.DouYin);
+        if (usableAccount(poolCookie, guestCookie, now)) {
+            return poolCookie;
+        }
+        for (DouYinAccountPool.Account account : DouYinAccountPool.accounts()) {
+            if (usableAccount(account.getCookie(), guestCookie, now)) {
+                return account.getCookie();
+            }
+        }
+        return null;
+    }
+
+    private static boolean usableAccount(String cookie, String guestCookie, long now) {
+        if (StrUtil.isBlank(cookie) || cookie.equals(guestCookie)) {
+            return false;
+        }
+        String accountId = CookiePlatform.DouYin.accountId(cookie);
+        if (StrUtil.isBlank(accountId)) {
+            return false;
+        }
+        Long until = ACCOUNT_COOLING.get(accountId);
+        if (until != null && until > now) {
+            return false;
+        }
+        return !DouYinAccountPool.isBusy(accountId);
     }
 
     /**

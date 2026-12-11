@@ -153,7 +153,7 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
                 }
                 do {
                     try {
-                        TimeUnit.SECONDS.sleep(room.getSetting().getDelayIntervalSec());
+                        TimeUnit.SECONDS.sleep(jitteredDelaySec());
                     } catch (InterruptedException ignored) {
                         continue;
                     }
@@ -172,7 +172,7 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
                 }
                 do {
                     try {
-                        TimeUnit.SECONDS.sleep(room.getSetting().getDelayIntervalSec());
+                        TimeUnit.SECONDS.sleep(jitteredDelaySec());
                     } catch (InterruptedException ignored) {
                         continue;
                     }
@@ -255,6 +255,18 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
         state = State.END;
         super.stop(force);
         releaseRoomResources();
+    }
+
+    /**
+     * 本轮轮询间隔：配置值 +0~20% 随机抖动（只会变慢，不会比配置更密）。
+     * <p>
+     * 以前是固定 sleep，同时启动的房间相位长期一致，每分钟会出现两三个「所有房间一起发请求」的尖峰；
+     * 风控看的是短时间窗口内的请求密度，脉冲比均匀更容易被判成机器。抖动后各房间自然错峰。
+     */
+    private long jitteredDelaySec() {
+        int base = Math.max(1, room.getSetting().getDelayIntervalSec());
+        int span = Math.max(1, base / 5);
+        return base + RandomUtil.randomInt(span + 1);
     }
 
     /**
