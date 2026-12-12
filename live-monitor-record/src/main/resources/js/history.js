@@ -694,7 +694,7 @@
                 showChartTip(
                     rect.left + px / W * rect.width,
                     rect.top + py / H * rect.height,
-                    shortTime(time),
+                    tipTime(time),
                     "区间留存 " + fmtPct(p.pct),
                     "在线 " + num(p.onlineFrom) + " → " + num(p.onlineTo) + " · 新增 " + num(p.deltaView)
                 );
@@ -702,7 +702,7 @@
                 showChartTip(
                     rect.left + px / W * rect.width,
                     rect.top + py / H * rect.height,
-                    shortTime(time),
+                    tipTime(time),
                     "每分钟新增 " + num(Math.round(p.rate)),
                     "该段新增 " + num(p.deltaView) + " · " + Math.round(p.minutes) + " 分钟"
                 );
@@ -710,7 +710,7 @@
                 showChartTip(
                     rect.left + px / W * rect.width,
                     rect.top + py / H * rect.height,
-                    time,
+                    tipTime(time),
                     "在线 " + num(p.online),
                     "第 " + (idx + 1) + " / " + points.length + " 个采样点"
                 );
@@ -1447,7 +1447,27 @@
             const d = new Date(value);
             return pad(d.getHours()) + ":" + pad(d.getMinutes());
         }
-        return String(value).slice(0, 5);
+        const s = String(value).trim().replace("T", " ");
+        // 兼容 "2026-12-10 23:02:00" 这种完整时间串，否则 slice(0,5) 会只剩 "2026-"
+        if (s.length >= 16 && s.charAt(4) === "-") {
+            return s.slice(11, 16);
+        }
+        return s.slice(0, 5);
+    }
+
+    /** tooltip 用的时间：带月日，跨零点的场次也能分清是哪天 */
+    function tipTime(value) {
+        if (value === null || value === undefined || value === "") return "";
+        if (typeof value === "number") {
+            const d = new Date(value);
+            return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " "
+                + pad(d.getHours()) + ":" + pad(d.getMinutes());
+        }
+        const s = String(value).trim().replace("T", " ");
+        if (s.length >= 16 && s.charAt(4) === "-") {
+            return s.slice(5, 10) + " " + s.slice(11, 16);
+        }
+        return s.slice(0, 5);
     }
 
     function shortPath(path) {
