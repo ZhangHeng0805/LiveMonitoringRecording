@@ -314,7 +314,21 @@ async function renderRecycleDetail(wrapDom) {
             ${field("弹幕记录", check("openSubtitle", setting.openSubtitle, "记录弹幕内容"))}
             ${field("循环监听", check("isLoop", setting.isLoop, "直播结束后继续监听"))}
             ${field("息知通知", `<input type="text" class="xiZhiUrl ${inputCls}" value="" title="${escapeHtml(setting.xiZhiUrl || "")}" placeholder="${escapeHtml(setting.xiZhiUrl || "未设置，留空表示不通知")}">`)}
-            ${field("Cookie", `<input type="text" class="cookie ${inputCls}" value="" title="${escapeHtml(setting.cookie || "")}" placeholder="${escapeHtml(setting.cookie || "未设置，支持 file:cookie/xxx.txt 引用")}">`, true)}
+            ${field("Cookie", `
+                <div class="flex items-center gap-1.5 mb-1.5">
+                    <select class="cookie-file ${inputCls}" title="选择 cookie 目录里已保存的登录态">
+                        <option value="">选择已保存的 Cookie 文件…</option>
+                    </select>
+                    <button type="button" class="cookie-reload shrink-0 px-2 py-1.5 text-xs text-gray-600 bg-white border border-gray-300 rounded-md hover:bg-gray-50" title="重新扫描 cookie 目录">刷新</button>
+                </div>
+                <label class="flex items-center gap-2 mb-1.5 cursor-pointer select-none">
+                    <input type="checkbox" class="cookie-guest h-4 w-4 text-primary focus:ring-primary">
+                    <span class="text-xs text-gray-600">不使用账号 Cookie（游客）</span>
+                </label>
+                <div class="flex items-center gap-1.5">
+                    <input type="text" class="cookie ${inputCls}" value="" title="${escapeHtml(setting.cookie || "")}" placeholder="${escapeHtml(setting.cookie || "未设置，支持 file:cookie/xxx.cookie 引用")}">
+                    <button type="button" class="cookie-clear shrink-0 px-2 py-1.5 text-xs text-gray-600 bg-white border border-gray-300 rounded-md hover:bg-gray-50" title="清空房间 Cookie，回落全局配置">清除</button>
+                </div>`, true)}
         </div>
         <div class="flex items-center justify-end gap-2 pt-4 mt-1 border-t border-gray-200">
             <button type="button" class="deleteRoom-btn inline-flex items-center px-3 py-1.5 text-sm text-red-600 bg-white border border-gray-300 rounded-md hover:bg-red-50 transition-colors">
@@ -324,6 +338,70 @@ async function renderRecycleDetail(wrapDom) {
                 <i class="fa fa-repeat mr-1"></i>恢复监听
             </button>
         </div>`;
+
+    // Cookie：文件下拉 + 「仅游客」开关 + 手填，三种写法分别落成 guest / file:xxx / 正文
+    const cookieSelect = wrapDom.querySelector("select.cookie-file");
+    const cookieInput = wrapDom.querySelector("input.cookie");
+    const cookieGuest = wrapDom.querySelector("input.cookie-guest");
+    const cookieClearBtn = wrapDom.querySelector("button.cookie-clear");
+    const cookieReloadBtn = wrapDom.querySelector("button.cookie-reload");
+    const initialCookie = String(setting.cookie || "");
+    let cookieCleared = false;
+    cookieGuest.checked = initialCookie === "guest";
+
+    function syncCookieMode() {
+        const guest = cookieGuest.checked;
+        if (cookieSelect) cookieSelect.disabled = guest;
+        cookieInput.disabled = guest;
+        [cookieSelect, cookieInput, cookieClearBtn].forEach(function (el) {
+            if (el) el.classList.toggle("opacity-60", guest);
+        });
+        cookieInput.placeholder = guest
+            ? "游客身份，不使用账号 Cookie"
+            : (initialCookie || "未设置，支持 file:cookie/xxx.cookie 引用");
+        if (guest) cookieInput.value = "";
+    }
+
+    cookieGuest.addEventListener("change", function () {
+        // 从「仅游客」切回且没重新填值：恢复时提交空串，把文件里的 guest 清掉
+        if (!this.checked && initialCookie === "guest" && !cookieInput.value.trim()) {
+            cookieCleared = true;
+        }
+        syncCookieMode();
+    });
+    if (cookieSelect) {
+        cookieSelect.addEventListener("change", function () {
+            if (!this.value) return;
+            cookieInput.value = this.value;
+            cookieCleared = false;
+            syncCookieMode();
+        });
+    }
+    if (cookieReloadBtn) {
+        cookieReloadBtn.addEventListener("click", function () {
+            loadCookieFileOptions(room.platform, cookieSelect, cookieInput.value.trim() || initialCookie);
+        });
+    }
+    if (cookieClearBtn) {
+        cookieClearBtn.addEventListener("click", function () {
+            cookieInput.value = "";
+            cookieGuest.checked = false;
+            cookieCleared = true;
+            if (cookieSelect) cookieSelect.value = "";
+            syncCookieMode();
+        });
+    }
+
+    // null = 没动过（沿用文件里的值），"" = 明确清空回落全局
+    function resolveCookieValue() {
+        if (cookieGuest.checked) return "guest";
+        const typed = cookieInput.value.trim();
+        if (typed.length > 0) return typed;
+        return cookieCleared ? "" : null;
+    }
+
+    syncCookieMode();
+    loadCookieFileOptions(room.platform, cookieSelect, initialCookie);
 
     // 彻底删除
     wrapDom.querySelector("button.deleteRoom-btn").addEventListener("click", function () {
@@ -351,8 +429,7 @@ async function renderRecycleDetail(wrapDom) {
         room.isAutoRecord = wrapDom.querySelector("input.isAutoRecord").checked;
         const xiZhiUrl = wrapDom.querySelector("input.xiZhiUrl").value.trim();
         room.setting.xiZhiUrl = xiZhiUrl.length > 0 ? xiZhiUrl : null;
-        const cookie = wrapDom.querySelector("input.cookie").value.trim();
-        room.setting.cookie = cookie.length > 0 ? cookie : null;
+        room.setting.cookie = resolveCookieValue();
         recoverRoom(path, room);
     });
 }
