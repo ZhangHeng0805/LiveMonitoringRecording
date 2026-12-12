@@ -166,10 +166,14 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
                     if (!awaitNextRound()) {
                         continue;
                     }
+                    // 轮次边界交给风控统计判断「这一轮是否被拦」，异常也要报一轮，否则窗口样本会缺口
+                    long roundStart = System.currentTimeMillis();
                     try {
                         refresh(false);
                     } catch (Exception e) {
                         log.error("直播监听刷新异常：{}", ThrowableUtil.getAllCauseMessage(e));
+                    } finally {
+                        RiskControlMonitor.finishRound(room.getRoomKey(), room.getPlatform(), roundStart);
                     }
                 } while (isRunning() && !room.isLiving());
             }
@@ -183,6 +187,7 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
                     if (!awaitNextRound()) {
                         continue;
                     }
+                    long roundStart = System.currentTimeMillis();
                     try {
                         // 下一轮被请求强制刷新时用 refresh(true)，否则保持原有的随机强制策略
                         boolean forceRefresh = forceNextRefresh;
@@ -211,6 +216,8 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
                     if (room.isLiving() && listener != null) {
                         listener.onProgress(room);
                     }
+                    // 一轮的最终结果（含下播复检那次强制刷新）交给风控统计：没被拦就清零连续分
+                    RiskControlMonitor.finishRound(room.getRoomKey(), room.getPlatform(), roundStart);
                 } while (isRunning() && room.isLiving());
             }
             //直播结束，结束监听
@@ -284,9 +291,9 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
         return true;
     }
 
-    /** 本轮间隔：配置值 +0~20% 抖动，进程级风控降频时再乘倍率 */
+    /** 本轮间隔：配置值 +0~20% 抖动，所属平台被风控降频时再乘倍率 */
     private long nextDelaySec() {
-        double factor = RiskControlMonitor.slowdownFactor();
+        double factor = RiskControlMonitor.slowdownFactor(room.getPlatform());
         long base = jitteredDelaySec();
         return factor <= 1.0 ? base : Math.round(base * factor);
     }
