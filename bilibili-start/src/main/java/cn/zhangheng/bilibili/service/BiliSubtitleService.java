@@ -5,6 +5,7 @@ import cn.zhangheng.bilibili.danmaku.BiliDanmakuClient;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.subtitle.AssGenerator;
 import cn.zhangheng.record.util.LogUtil;
+import cn.hutool.core.util.StrUtil;
 import com.zhangheng.util.TimeUtil;
 import lombok.extern.slf4j.Slf4j;
 
@@ -100,7 +101,26 @@ public class BiliSubtitleService {
         room.setSubtitleRunning(true);
         client.start();
         expected = true;
-        log.info("开启B站弹幕日志记录：{}", room.getNickname());
+        // 面板徽标：带 SESSDATA 说明用的是登录态 Cookie，否则是游客 Cookie（B 站没有账号租约，不存在抢号）
+        room.setDanmakuAccount(hasLoginCookie(room.getCookie()) ? "LOGIN" : "GUEST");
+        log.info("开启B站弹幕日志记录：{}（{}）", room.getNickname(),
+                "LOGIN".equals(room.getDanmakuAccount()) ? "登录账号" : "游客");
+    }
+
+    /**
+     * Cookie 里带有效 SESSDATA 才算登录态；B 站游客 Cookie 只有 buvid 之类的指纹项，没有 SESSDATA。
+     */
+    private static boolean hasLoginCookie(String cookie) {
+        if (StrUtil.isBlank(cookie)) {
+            return false;
+        }
+        for (String part : cookie.split(";")) {
+            String item = part.trim();
+            if (item.startsWith("SESSDATA=") && item.length() > "SESSDATA=".length()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public synchronized void stopSubtitle() {
@@ -111,6 +131,7 @@ public class BiliSubtitleService {
             c.stop();
         }
         room.setSubtitleRunning(false);
+        room.setDanmakuAccount(null);
 
         LogUtil chat = chatLog;
         chatLog = null;
