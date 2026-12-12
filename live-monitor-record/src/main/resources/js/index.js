@@ -928,8 +928,8 @@ function healthCheckCardHtml(check) {
             </section>`;
 }
 
-// 单个房间的健康详情弹窗
-function openRoomHealthDetail(key) {
+// 单个房间的健康详情弹窗；从「健康总览」点进来时给一个返回按钮，不用关掉再重开
+function openRoomHealthDetail(key, fromOverview) {
     const h = roomHealthCache.get(String(key));
     if (!h) {
         notifyDialog("该房间暂时没有健康检查数据，可能未开播或健康检查未启用。", {title: "房间健康", tone: "warn"});
@@ -961,11 +961,22 @@ function openRoomHealthDetail(key) {
                 健康检查由后端定时运行${cycle.length ? "（" + escapeHtml(cycle.join(" · ")) + "）" : ""}；异常会写入告警记录，可在「直播历史数据 → 告警记录」中查看完整原因。
             </p>
         </div>`;
-    setModalContent("房间健康 · " + healthRoomLabel(h, key), html, [{
+    const footer = [];
+    if (fromOverview) {
+        footer.push({
+            text: "返回总览",
+            className: "bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 focus:ring-gray-300",
+            onClick: function () {
+                openHealthOverview();
+            },
+        });
+    }
+    footer.push({
         text: "关闭",
         className: "bg-gray-200 text-gray-800 hover:bg-gray-300 focus:ring-gray-400",
         onClick: closeModal,
-    }], {maxWidth: "46rem"});
+    });
+    setModalContent("房间健康 · " + healthRoomLabel(h, key), html, footer, {maxWidth: "46rem"});
 }
 
 // 健康总览顶部的「平台风控」区块：各平台拦截比例 + 降频状态 + 当前暂停房间
@@ -1106,7 +1117,7 @@ function initRoomCardActions() {
         const healthRow = event.target.closest("[data-health-open]");
         if (healthRow) {
             event.preventDefault();
-            openRoomHealthDetail(healthRow.dataset.healthOpen);
+            openRoomHealthDetail(healthRow.dataset.healthOpen, true);
             return;
         }
 
