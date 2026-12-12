@@ -87,6 +87,8 @@
         .banner.info { border-color: #d6e2fb; background: #f1f6ff; color: #1d4ed8; }
         .banner[hidden] { display: none; }
         .badge.warn { background: #fff4e5; color: #b45309; }
+        /* .badge 设了 display，会盖掉浏览器默认的 [hidden]{display:none}，「脱敏」标记必须显式让位 */
+        .badge[hidden] { display: none; }
 
         .modal-mask {
             position: fixed; inset: 0; z-index: 60; padding: 16px;
@@ -259,7 +261,7 @@
             <p>运行主机 · JVM · CPU · 内存 · 磁盘 · 网络 <span class="badge" id="liveBadge">实时</span></p>
         </div>
         <div class="meta">
-            <div><span class="badge" id="hostName">—</span><span class="badge warn" id="maskBadge" hidden>脱敏</span></div>
+            <div><span class="badge" id="hostName">—</span><span class="badge warn" id="maskBadge" hidden title="未验证操作秘钥：主机名、登录账号、本地路径、网卡 MAC/IP 已打码，容量与占用不受影响">脱敏</span></div>
             <div id="osInfo">—</div>
             <div id="updTime">—</div>
             <div class="toolbar">
