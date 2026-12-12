@@ -1324,8 +1324,9 @@ function loadCookieFileOptions(platform, select, currentValue) {
         const files = Array.isArray(data.files) ? data.files : [];
         let html = `<option value="">不引用文件，使用默认 Cookie</option>`;
         files.forEach(function (f) {
+            const who = [f.nickname, f.account ? "账号 " + f.account : ""].filter(Boolean).join(" · ");
             const label = (f.latest ? "最新 · " : "") + f.name
-                + (f.account ? "（账号 " + f.account + "）" : "")
+                + (who ? "（" + who + "）" : "")
                 + (f.login ? "" : "（无登录态）");
             html += `<option value="file:${escapeHtml(f.file)}">${escapeHtml(label)}</option>`;
         });

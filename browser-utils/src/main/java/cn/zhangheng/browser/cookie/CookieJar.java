@@ -395,20 +395,15 @@ public final class CookieJar {
             String account = platform.accountId(cookie);
             if (StrUtil.isNotBlank(account)) {
                 // 账号 ID 稳定，用它当文件名，改昵称也不会多出一份
-                writeAtomically(dir.resolve(platform.getFilePrefix() + "-" + safeFileName(account) + COOKIE_SUFFIX), cookie);
+                writeSnapshot(dir, platform, account, cookie, user, account);
             } else if (StrUtil.isNotBlank(user)) {
-                writeAtomically(dir.resolve(platform.getFilePrefix() + "-" + safeFileName(user) + COOKIE_SUFFIX), cookie);
+                writeSnapshot(dir, platform, user, cookie, user, null);
             }
             if (StrUtil.isNotBlank(account)) {
                 pruneSameAccount(platform, dir, account, cookie);
             }
-            StringBuilder meta = new StringBuilder();
-            meta.append("{\"platform\":\"").append(platform.getFilePrefix()).append("\",")
-                    .append("\"user\":\"").append(user == null ? "" : user.replace("\"", "\\\"")).append("\",")
-                    .append("\"account\":\"").append(account == null ? "" : account).append("\",")
-                    .append("\"savedAt\":\"").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date())).append("\",")
-                    .append("\"length\":").append(cookie.length()).append("}");
-            writeAtomically(dir.resolve(platform.getFilePrefix() + ".json"), meta.toString());
+            // 最新一份的元信息，顺便把昵称一起存下来
+            writeMeta(latest, platform, user, account, cookie.length());
             return latest;
         } catch (Exception e) {
             log.warn("保存 {} Cookie 失败：{}", platform.getFilePrefix(), e.getMessage());
@@ -418,6 +413,45 @@ public final class CookieJar {
 
     private static String safeFileName(String name) {
         return name.replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
+    }
+
+    /** 账号快照 + 同名元信息（面板选 Cookie 时要显示昵称） */
+    private static void writeSnapshot(Path dir, CookiePlatform platform, String namePart,
+                                      String cookie, String user, String account) throws IOException {
+        Path snapshot = dir.resolve(platform.getFilePrefix() + "-" + safeFileName(namePart) + COOKIE_SUFFIX);
+        writeAtomically(snapshot, cookie);
+        writeMeta(snapshot, platform, user, account, cookie.length());
+    }
+
+    /**
+     * 元信息文件：与 Cookie 文件同名、扩展名换成 {@code .json}（{@code DouYin.cookie → DouYin.json}）。
+     * 老版本只在平台级写过一份，读的时候可以当作兜底。
+     */
+    public static Path metaPathOf(Path cookieFile) {
+        String name = cookieFile.getFileName().toString();
+        if (name.endsWith(COOKIE_SUFFIX)) {
+            name = name.substring(0, name.length() - COOKIE_SUFFIX.length());
+        }
+        return cookieFile.resolveSibling(name + ".json");
+    }
+
+    /** 昵称/账号/时间只写元信息，绝不写进 Cookie 文件本身 */
+    private static void writeMeta(Path cookieFile, CookiePlatform platform, String user,
+                                  String account, int length) throws IOException {
+        StringBuilder meta = new StringBuilder();
+        meta.append("{\"platform\":\"").append(platform.getFilePrefix()).append("\",")
+                .append("\"user\":\"").append(escapeJson(user)).append("\",")
+                .append("\"account\":\"").append(account == null ? "" : account).append("\",")
+                .append("\"savedAt\":\"").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date())).append("\",")
+                .append("\"length\":").append(length).append("}");
+        writeAtomically(metaPathOf(cookieFile), meta.toString());
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /**
@@ -434,6 +468,7 @@ public final class CookieJar {
                 if (account.equals(fileAccount)) {
                     try {
                         Files.deleteIfExists(path);
+                        Files.deleteIfExists(metaPathOf(path));
                         log.info("清理同一账号的历史 Cookie 快照：{}", path.getFileName());
                     } catch (IOException e) {
                         log.warn("清理历史 Cookie 快照失败：{}（{}）", path.getFileName(), e.getMessage());

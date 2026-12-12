@@ -108,7 +108,8 @@ public final class LoginFlow {
             // 同时落盘「最新」与「账号快照」，并写进进程内 Cookie 池（运行中的直播间可直接复用）
             CookieJar.put(platform, cookieStr, user, true);
             System.out.println("\n已保存（最新）：" + CookieJar.COOKIE_DIR + "/" + platform.getFilePrefix() + CookieJar.COOKIE_SUFFIX);
-            System.out.println("已保存（快照）：" + CookieJar.COOKIE_DIR + "/" + platform.getFilePrefix() + "-" + user + CookieJar.COOKIE_SUFFIX);
+            System.out.println("已保存（快照）：" + CookieJar.COOKIE_DIR + "/" + platform.getFilePrefix()
+                    + "-<账号ID>" + CookieJar.COOKIE_SUFFIX + "（同名 .json 记昵称）");
             System.out.println("配置写法：" + platform.getConfigKey()
                     + "=file:" + CookieJar.COOKIE_DIR + "/" + platform.getFilePrefix() + CookieJar.COOKIE_SUFFIX);
             System.out.println("\n登录信息 获取完成！");
