@@ -146,8 +146,9 @@ function createRecordHtml(item) {
     const subtitleOn = subtitleSupported && !!item.isOpenSubtitle;
     // 弹幕当前是哪个身份连的：抖音同账号只能进一个直播间，抢不到账号的房间会退化成游客
     const accountMode = (item.room && item.room.danmakuAccount) || "";
-    const accountBadge = subtitleOn && accountMode
-        ? `<span class="lml-badge ${accountMode === "GUEST" ? "is-guest" : "is-account"}" title="${accountMode === "GUEST" ? "该账号正在其它直播间使用登录态，本房间以游客身份接收弹幕（无礼物/进场数据）" : "以登录账号接收弹幕，礼物、进场数据完整"}">
+    // 身份不单独占一个徽标，直接拼在「弹幕已开启」后面
+    const accountSuffix = subtitleOn && accountMode
+        ? `<span class="lml-badge-sub ${accountMode === "GUEST" ? "is-guest" : "is-account"}" title="${accountMode === "GUEST" ? "本房间以游客身份接收弹幕（无礼物/进场数据）" : "以登录账号接收弹幕，礼物、进场数据完整"}">
                                     <i class="fa ${accountMode === "GUEST" ? "fa-user-secret" : "fa-user"}"></i>${accountMode === "GUEST" ? "游客" : "用户"}
                                 </span>`
         : "";
@@ -159,9 +160,8 @@ function createRecordHtml(item) {
                                     <i class="fa fa-circle"></i>${isRecord ? "正在录制" : (recordPending ? "录制启动中" : "未录制")}
                                 </span>
                                 ${subtitleSupported ? `<span class="lml-badge ${subtitleOn ? "is-recording" : "is-offline"}">
-                                    <i class="fa fa-commenting"></i>弹幕${subtitleOn ? "已开启" : "未开启"}
+                                    <i class="fa fa-commenting"></i>弹幕${subtitleOn ? "已开启" : "未开启"}${accountSuffix}
                                 </span>` : ""}
-                                ${accountBadge}
                             </div>
                             ${isRecord ? `<div class="lml-record-grid">
                                 ${infoItem("fa-clock-o", `<span class="record-time" data-lml="rec-field" data-idx="0">${escapeHtml(recordField(recorder.msg, 0))}</span>`)}

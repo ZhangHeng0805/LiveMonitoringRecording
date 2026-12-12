@@ -715,15 +715,22 @@
             background: rgba(220, 38, 38, .1);
         }
 
-        /* 弹幕连接身份：用户（登录态）/ 游客 */
-        .lml-badge.is-account {
-            color: #1d4ed8;
-            background: rgba(37, 99, 235, .1);
+        /* 弹幕连接身份：拼在「弹幕已开启」徽标尾部，不再单独占一个徽标 */
+        .lml-badge-sub {
+            display: inline-flex;
+            align-items: center;
+            gap: .2rem;
+            margin-left: .3rem;
+            padding-left: .35rem;
+            border-left: 1px solid rgba(15, 23, 42, .16);
         }
 
-        .lml-badge.is-guest {
+        .lml-badge-sub.is-account {
+            color: #1d4ed8;
+        }
+
+        .lml-badge-sub.is-guest {
             color: #92400e;
-            background: rgba(217, 119, 6, .12);
         }
 
         .lml-badge.is-recording .fa-circle {
@@ -2411,7 +2418,7 @@
     <script src="js/ui.js?v=3.7.35"></script>
     <script src="js/auth.js?v=3.7.41"></script>
 <script src="js/util.js?v=3.7.42"></script>
-    <script src="js/index.js?v=3.7.33"></script>
+    <script src="js/index.js?v=3.7.34"></script>
     <script src="js/RoomAction.js?v=3.7.34"></script>
     <script src="js/DouYinModel.js"></script>
     <script src="js/BiliBiliModel.js?v=3.7.28"></script>
