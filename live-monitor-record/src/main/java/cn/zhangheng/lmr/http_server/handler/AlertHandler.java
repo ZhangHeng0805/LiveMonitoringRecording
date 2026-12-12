@@ -7,6 +7,7 @@ import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.lmr.http_server.util.AuthResolvers;
 import cn.zhangheng.record.alert.AlertService;
 import cn.zhangheng.record.bean.Setting;
+import cn.zhangheng.record.health.RiskControlMonitor;
 import cn.zhangheng.record.health.RoomHealthMonitor;
 import cn.zhangheng.record.http_server.annotation.OperationLog;
 import cn.zhangheng.record.http_server.router.AnnotationHandler;
@@ -50,7 +51,20 @@ public class AlertHandler extends AnnotationHandler {
         data.put("refreshHealthIntervalSec", setting.getRefreshHealthIntervalSec());
         data.put("refreshHealthFailureLimit", setting.getRefreshHealthFailureLimit());
         data.put("refreshHealthStallTimeoutSec", setting.getRefreshHealthStallTimeoutSec());
-        data.put("healthRooms", RoomHealthMonitor.get().describe());
+        // 把风控暂停状态并进每个房间条目，前端房间卡片按 key 直接取，不用再单独比对两份数据
+        List<Map<String, Object>> healthRooms = RoomHealthMonitor.get().describe();
+        for (Map<String, Object> item : healthRooms) {
+            Map<String, Object> risk = RiskControlMonitor.roomRisk((String) item.get("key"));
+            item.put("riskPaused", risk.get("paused"));
+            item.put("riskRemainSec", risk.get("remainSec"));
+            item.put("riskUntilMs", risk.get("untilMs"));
+            item.put("riskReason", risk.get("reason"));
+            item.put("riskStrikes", risk.get("strikes"));
+            item.put("riskConsecutive", risk.get("consecutive"));
+        }
+        data.put("healthRooms", healthRooms);
+        // 平台级拦截比例与降频状态，健康总览顶部展示
+        data.put("risk", RiskControlMonitor.snapshot());
         msg.setData(data);
         msg.setMessage("告警状态获取成功");
     }

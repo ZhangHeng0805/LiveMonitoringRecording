@@ -543,6 +543,8 @@ const healthState = {
     refreshEnabled: false,
     failureLimit: 3,
     intervals: {},
+    // 平台级风控快照：{platforms:[], pausedRooms:[], ...}，健康总览顶部展示
+    risk: null,
 };
 let healthFetching = false;
 
@@ -576,6 +578,7 @@ async function refreshHealthStatus() {
         healthState.loaded = true;
         healthState.fetchFailed = false;
         healthState.checkedAt = Date.now();
+        healthState.risk = (data.risk && typeof data.risk === "object") ? data.risk : null;
         roomHealthCache.clear();
         (Array.isArray(data.healthRooms) ? data.healthRooms : []).forEach(function (item) {
             if (item && item.key) roomHealthCache.set(String(item.key), item);
@@ -631,6 +634,15 @@ function healthClock(ms) {
     };
     return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " "
         + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+}
+
+// 秒数转「m:ss」，用于风控暂停/降频的剩余时长
+function healthDuration(sec) {
+    const total = Math.max(0, Math.round(healthNum(sec)));
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    if (m <= 0) return s + " 秒";
+    return m + ":" + (s < 10 ? "0" : "") + s;
 }
 
 // data 里的房间名形如「昵称 [DouYin]」，展示时把平台换成中文
@@ -747,8 +759,40 @@ function buildHealthView(h) {
         ];
     }
 
-    // 展示顺序：录制 → 弹幕 → 刷新（详情弹窗里刷新单独占整行）
+    // ---------- 风控退避 ----------
+    // 只在真的被暂停时出现。这不是「异常」，是主动退避，所以用 warn 而不是 error。
+    let risk = null;
+    const riskUntil = healthNum(h.riskUntilMs);
+    const riskRemain = riskUntil > 0
+        ? Math.max(0, Math.round((riskUntil - Date.now()) / 1000))
+        : Math.max(0, Math.round(healthNum(h.riskRemainSec)));
+    if (h.riskPaused && riskRemain > 0) {
+        const riskReason = String(h.riskReason || "").trim();
+        const streakLimit = healthNum(healthState.risk && healthState.risk.roomStreakLimit);
+        risk = {
+            id: "risk", name: "风控", icon: "fa-shield",
+            level: "warn",
+            short: "暂停 " + healthDuration(riskRemain),
+            tip: "平台风控拦截，已暂停本房间刷新，剩余 " + healthDuration(riskRemain)
+                + (riskReason ? "（最近一次命中：" + riskReason + "）" : ""),
+            details: [
+                ["剩余暂停", healthDuration(riskRemain)],
+                ["最近命中", riskReason || "—"],
+                ["累计暂停", healthNum(h.riskStrikes) + " 次"],
+                ["连续被拦分", streakLimit > 0
+                    ? healthNum(h.riskConsecutive) + " / " + streakLimit
+                    : String(healthNum(h.riskConsecutive))],
+                ["恢复时间", riskUntil > 0 ? healthClock(riskUntil) : "约 " + healthDuration(riskRemain) + "后"],
+            ],
+            reason: "连续多轮刷新被平台风控拦截，已暂停本房间刷新"
+                + (riskReason ? "（最近一次：" + riskReason + "）" : "")
+                + "；录制中的流与弹幕连接不受影响。",
+        };
+    }
+
+    // 展示顺序：录制 → 弹幕 → 刷新（详情弹窗里刷新单独占整行），风控只在暂停时追加
     const checks = [record, danmaku, refresh];
+    if (risk) checks.push(risk);
 
     // ---------- 汇总 ----------
     let level = "off";
@@ -760,9 +804,9 @@ function buildHealthView(h) {
         if (check.level === "warn") warnCount++;
         if (check.level === "error") errorCount++;
     });
-    // 总览里只留一句原因：刷新失败通常最能说明问题，其次弹幕，最后录制
-    [refresh, danmaku, record].some(function (check) {
-        if (!check.reason) return false;
+    // 总览里只留一句原因：风控暂停最能解释「为什么这一轮没动」，其次是刷新失败、弹幕、录制
+    [risk, refresh, danmaku, record].some(function (check) {
+        if (!check || !check.reason) return false;
         reason = check.name + "：" + check.reason;
         return true;
     });
@@ -804,7 +848,7 @@ function renderRoomHealthStrip(key) {
     const hidden = healthState.loaded && !h ? " is-hidden" : "";
     return `<button type="button" class="lml-health is-${level}${hidden}"
                     data-health-key="${escapeHtml(key)}" data-health-act="detail"
-                    title="查看该房间的录制、弹幕连接与监听刷新健康情况">
+                    title="查看该房间的录制、弹幕连接、监听刷新与风控退避情况">
                 ${healthStripInnerHtml(h, view)}
             </button>`;
 }
@@ -924,6 +968,51 @@ function openRoomHealthDetail(key) {
     }], {maxWidth: "46rem"});
 }
 
+// 健康总览顶部的「平台风控」区块：各平台拦截比例 + 降频状态 + 当前暂停房间
+function buildRiskOverviewHtml() {
+    const risk = healthState.risk;
+    if (!risk) return "";
+    const platforms = Array.isArray(risk.platforms) ? risk.platforms : [];
+    const paused = Array.isArray(risk.pausedRooms) ? risk.pausedRooms : [];
+    if (!platforms.length && !paused.length) return "";
+
+    const chips = platforms.map(function (p) {
+        const samples = healthNum(p.samples);
+        const blocked = healthNum(p.blocked);
+        const sampleMin = healthNum(p.sampleMin);
+        const ratio = samples > 0 ? Math.round(blocked * 100 / samples) : 0;
+        const sampling = sampleMin > 0 && samples < sampleMin;
+        const slowed = !!p.slowdown;
+        const level = slowed ? "warn" : (sampling ? "off" : (ratio > 0 ? "warn" : "ok"));
+        const tip = "最近 " + samples + " 轮监听刷新中 " + blocked + " 轮被平台风控拦截（" + ratio + "%）"
+            + (sampling ? "；样本不足 " + sampleMin + " 轮，暂不判定降频" : "")
+            + (slowed
+                ? "；已把该平台房间的轮询间隔放慢 ×" + healthNum(p.slowdownFactor || 2)
+                    + "，剩余 " + healthDuration(p.slowdownRemainSec)
+                : "");
+        const text = (p.name || p.platform) + " 拦截 " + blocked + "/" + samples + "（" + ratio + "%）"
+            + (slowed ? " · 降频 " + healthDuration(p.slowdownRemainSec) : "");
+        return `<span class="lml-health-pill is-${level}" title="${escapeHtml(tip)}">${escapeHtml(text)}</span>`;
+    }).join("");
+
+    const pausedHtml = paused.length
+        ? `<p class="lml-ho-risk-note">${paused.length} 个房间暂停刷新：`
+            + paused.map(function (r) {
+                return `<b>${escapeHtml(String(r.key))}</b> ${escapeHtml(healthDuration(r.remainSec))}`;
+            }).join("、")
+            + `</p>`
+        : "";
+
+    return `<section class="lml-ho-risk">
+                <div class="lml-ho-risk-head">
+                    <span><i class="fa fa-shield"></i>平台风控</span>
+                    <span class="lml-ho-risk-hint">按拦截比例判定，与各房间刷新间隔无关</span>
+                </div>
+                <div class="lml-ho-risk-pills">${chips || `<span class="lml-health-pill is-off">暂无拦截样本</span>`}</div>
+                ${pausedHtml}
+            </section>`;
+}
+
 // 全部房间的健康总览：按严重程度排序，点一行进单房间详情
 function openHealthOverview() {
     if (!healthState.loaded && !roomHealthCache.size) {
@@ -978,6 +1067,7 @@ function openHealthOverview() {
                 <span class="lml-ho-headline">${headline}</span>
                 <span class="lml-ho-time">${escapeHtml(healthAgo(healthState.checkedAt))}更新</span>
             </div>
+            ${buildRiskOverviewHtml()}
             <div class="lml-ho-list">${list || `<div class="lml-ho-empty">当前没有纳入健康检查的房间</div>`}</div>
             <p class="lml-hd-foot">点任意一行查看明细；数据随房间列表每 30 秒刷新一次，拉取失败时保留上次结果。</p>
         </div>`;

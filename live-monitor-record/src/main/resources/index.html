@@ -1219,6 +1219,57 @@
             white-space: nowrap;
         }
 
+        /* 总览顶部：平台风控拦截比例与降频 */
+        .lml-ho-risk {
+            margin-bottom: .6rem;
+            padding: .5rem .6rem;
+            background: #fbfbfe;
+            border: 1px solid var(--lml-line);
+            border-radius: .5rem;
+        }
+
+        .lml-ho-risk-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: .5rem;
+            font-size: .68rem;
+            font-weight: 600;
+            color: var(--lml-text-2);
+        }
+
+        .lml-ho-risk-head .fa {
+            margin-right: .2rem;
+            color: var(--lml-primary, #6366f1);
+        }
+
+        .lml-ho-risk-hint {
+            font-weight: 400;
+            font-size: .62rem;
+            color: var(--lml-text-3);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .lml-ho-risk-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .25rem;
+            margin-top: .35rem;
+        }
+
+        .lml-ho-risk-note {
+            margin: .35rem 0 0;
+            font-size: .62rem;
+            line-height: 1.6;
+            color: #b45309;
+        }
+
+        .lml-ho-risk-note b {
+            font-weight: 600;
+        }
+
         .lml-ho-list {
             display: flex;
             flex-direction: column;

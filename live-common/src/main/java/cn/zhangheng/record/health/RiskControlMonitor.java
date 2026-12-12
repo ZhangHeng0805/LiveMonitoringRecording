@@ -8,8 +8,10 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -329,6 +331,103 @@ public final class RiskControlMonitor {
             return 1.0;
         }
         return PLATFORM_SLOWDOWN_FACTOR;
+    }
+
+    /**
+     * 面板用：单个房间当前的风控暂停状态。
+     * <p>
+     * 只读，<b>不会</b>像 {@link #gate(String)} 那样顺手发「暂停结束」告警——
+     * 面板每 30 秒轮询一次，不能让它改变业务状态。
+     *
+     * @param roomKey 房间 key
+     * @return paused / remainSec / untilMs / reason / strikes / consecutive，未命中过风控时全为默认值
+     */
+    public static Map<String, Object> roomRisk(String roomKey) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("paused", false);
+        item.put("remainSec", 0L);
+        item.put("untilMs", 0L);
+        item.put("reason", "");
+        item.put("strikes", 0);
+        item.put("consecutive", 0);
+        RoomCool cool = StrUtil.isBlank(roomKey) ? null : COOLS.get(roomKey);
+        if (cool == null) {
+            return item;
+        }
+        item.put("strikes", cool.strikes);
+        item.put("consecutive", cool.consecutive);
+        long remain = cool.until - System.currentTimeMillis();
+        if (remain > 0) {
+            item.put("paused", true);
+            item.put("remainSec", (remain + 999L) / 1000L);
+            item.put("untilMs", cool.until);
+            item.put("reason", cool.reason);
+        }
+        return item;
+    }
+
+    /**
+     * 面板用：平台级拦截比例与降频状态、当前暂停房间列表。
+     * <p>
+     * 纯只读快照，复用 {@link #summary()} 的口径，不触发任何告警或状态变更。
+     *
+     * @return platforms（按降频中优先）、pausedRooms、threshold/factor 等展示用常量
+     */
+    public static synchronized Map<String, Object> snapshot() {
+        long now = System.currentTimeMillis();
+        Map<String, Object> data = new LinkedHashMap<>();
+        List<Map<String, Object>> platforms = new ArrayList<>();
+        for (Map.Entry<Room.Platform, PlatformWindow> entry : PLATFORM_WINDOWS.entrySet()) {
+            PlatformWindow window = entry.getValue();
+            if (window.size() <= 0) {
+                continue;
+            }
+            PlatformCool cool = PLATFORM_COOLS.get(entry.getKey());
+            long remain = cool == null ? 0L : cool.until - now;
+            boolean slowed = remain > 0;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("platform", entry.getKey().name());
+            item.put("name", entry.getKey().getName());
+            item.put("blocked", window.blocked());
+            item.put("samples", window.size());
+            item.put("ratio", Math.round(window.ratio() * 1000D) / 1000D);
+            item.put("sampleMin", PLATFORM_SAMPLE_MIN);
+            item.put("window", PLATFORM_WINDOW);
+            item.put("slowdown", slowed);
+            item.put("slowdownRemainSec", slowed ? (remain + 999L) / 1000L : 0L);
+            item.put("slowdownUntilMs", slowed ? cool.until : 0L);
+            item.put("slowdownFactor", slowed ? PLATFORM_SLOWDOWN_FACTOR : 1.0D);
+            platforms.add(item);
+        }
+        platforms.sort(Comparator
+                .comparing((Map<String, Object> m) -> !((Boolean) m.get("slowdown")))
+                .thenComparing(m -> String.valueOf(m.get("name"))));
+
+        List<Map<String, Object>> pausedRooms = new ArrayList<>();
+        for (Map.Entry<String, RoomCool> entry : COOLS.entrySet()) {
+            long remain = entry.getValue().until - now;
+            if (remain <= 0) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("key", entry.getKey());
+            item.put("remainSec", (remain + 999L) / 1000L);
+            item.put("untilMs", entry.getValue().until);
+            item.put("reason", entry.getValue().reason);
+            item.put("strikes", entry.getValue().strikes);
+            pausedRooms.add(item);
+        }
+        pausedRooms.sort(Comparator.comparingLong((Map<String, Object> m) -> (Long) m.get("remainSec")).reversed());
+
+        data.put("platforms", platforms);
+        data.put("pausedRooms", pausedRooms);
+        data.put("roomStreakLimit", ROOM_STREAK_LIMIT);
+        data.put("roomCoolBaseSec", ROOM_COOL_BASE_MS / 1000L);
+        data.put("roomCoolMaxSec", ROOM_COOL_MAX_MS / 1000L);
+        data.put("platformBlockRatio", PLATFORM_BLOCK_RATIO);
+        data.put("platformSlowdownFactor", PLATFORM_SLOWDOWN_FACTOR);
+        data.put("minuteHits", windowTotal);
+        return data;
     }
 
     /** 汇总，日志/面板/JMX 排查用 */
