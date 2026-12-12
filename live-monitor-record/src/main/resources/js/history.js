@@ -638,9 +638,9 @@
     }
 
     /**
-     * 场次详情里的曲线：点按/悬停显示时间 + 在线人数或留存比例。
+     * 场次详情里的曲线：点按/悬停显示时间 + 在线人数 / 在场率。
      */
-    function bindCurve(svg, points, kind) {
+    function bindCurve(svg, points, kind, top) {
         if (!svg || !points || points.length < 2) return;
         const W = 520, H = 150, PL = 6, PR = 6, PT = 14, PB = 18;
         const innerW = W - PL - PR;
@@ -653,6 +653,8 @@
             min = Math.min.apply(null, values);
             max = Math.max.apply(null, values);
             if (max === min) max = min + 1;
+        } else {
+            max = Number(top) > 0 ? Number(top) : 100;
         }
 
         function update(e) {
@@ -665,7 +667,7 @@
             const px = PL + innerW * (idx / (points.length - 1));
             let py;
             if (kind === "retention") {
-                py = PT + innerH * (1 - (Number(p.pct) || 0) / 100);
+                py = PT + innerH * (1 - (Number(p.pct) || 0) / max);
             } else {
                 py = PT + innerH * (1 - ((Number(p.online) || 0) - min) / (max - min));
             }
@@ -692,8 +694,8 @@
                     rect.left + px / W * rect.width,
                     rect.top + py / H * rect.height,
                     time,
-                    "留存 " + (p.pct == null ? "-" : p.pct + "%"),
-                    "在线 " + num(p.online)
+                    "在场 " + fmtPct(p.pct),
+                    "在线 " + num(p.online) + " · 累计观看 " + num(p.totalView)
                 );
             } else {
                 showChartTip(
@@ -721,7 +723,7 @@
         const onlineSvg = document.querySelector('#dwBody svg[data-chart="online"]');
         if (onlineSvg) bindCurve(onlineSvg, onlinePoints(metrics), "online");
         const retentionSvgEl = document.querySelector('#dwBody svg[data-chart="retention"]');
-        if (retentionSvgEl && retention) bindCurve(retentionSvgEl, retention.points, "retention");
+        if (retentionSvgEl && retention) bindCurve(retentionSvgEl, retention.points, "retention", retention.top);
     }
 
     function onlinePoints(metrics) {
@@ -988,17 +990,19 @@
         html += '<div class="curve">' + curveSvg(metrics) + "</div>";
 
         const retention = retentionData(metrics);
-        html += '<div class="sec-title">观众留存曲线 <span class="hint muted">采样峰值 = 100% · 点按查看</span></div>';
+        html += '<div class="sec-title">观众在场率 <span class="hint muted">该时刻在线 ÷ 累计观看 · 点按查看</span></div>';
         if (retention) {
             html += '<div class="curve">' + retentionSvg(retention) + "</div>";
             html += '<div class="ret-stats">'
-                + "<span>平均留存 <b>" + retention.avg + "%</b></span>"
-                + (retention.h30 == null ? "" : "<span>30 分钟 <b>" + retention.h30 + "%</b></span>")
-                + "<span>收尾 <b>" + retention.end + "%</b></span>"
-                + '<span class="muted">= 该时刻在线 ÷ 采样峰值</span>'
+                + "<span>平均在场 <b>" + fmtPct(retention.avg) + "</b></span>"
+                + (retention.h30 == null ? "" : "<span>30 分钟 <b>" + fmtPct(retention.h30) + "</b></span>")
+                + "<span>收尾 <b>" + fmtPct(retention.end) + "</b></span>"
+                + '<span class="muted">= 该时刻在线 ÷ 累计观看</span>'
                 + "</div>";
         } else {
-            html += '<div class="empty" style="padding:26px 0">采样点不足，无法计算留存</div>';
+            html += '<div class="empty" style="padding:26px 0">'
+                + (hasTotalView(metrics) ? "采样点不足，无法计算在场率" : "该场次没有累计观看数据，无法计算在场率")
+                + "</div>";
         }
 
         html += '<div class="sec-title">录制文件</div>';
@@ -1085,31 +1089,35 @@
     }
 
     /**
-     * 留存数据：每个采样点在线人数 ÷ 采样峰值在线，100% 表示仍在峰值水平。
+     * 在场率（留存近似）：每个采样点在线人数 ÷ 该时刻的累计观看人数。
+     * 分母随直播推进单调增长，形状和在线人数曲线完全不同；
+     * 抖音的「总观看」含滑走曝光，数值天然很小（常见 0.1%~1%），纵轴按本场峰值自适应。
      */
     function retentionData(metrics) {
         const points = (metrics || []).filter(function (m) {
-            return m.online !== null && m.online !== undefined && m.online >= 0;
+            return m.online !== null && m.online !== undefined && m.online >= 0
+                && m.totalView !== null && m.totalView !== undefined && m.totalView > 0;
         });
         if (points.length < 2) {
             return null;
         }
-        const samplePeak = Math.max.apply(null, points.map(function (p) {
-            return p.online;
-        }));
-        // 以采样到的最高在线为 100%，平台统计的 peakOnline 可能落在两个采样点之间
-        const peak = Math.max(1, samplePeak);
         const list = points.map(function (p) {
+            // 平台口径不一致时可能算出 >100%（在线里混进了没计进累计观看的观众），截到 100%
+            const pct = Math.min(100, Math.round(p.online / p.totalView * 10000) / 100);
             return {
                 ts: p.ts,
                 timeStr: p.timeStr,
                 online: p.online,
-                pct: Math.round(p.online / peak * 100)
+                totalView: p.totalView,
+                pct: pct
             };
         });
-        const avg = Math.round(list.reduce(function (sum, p) {
+        const maxPct = Math.max.apply(null, list.map(function (p) {
+            return p.pct;
+        }));
+        const avgRaw = list.reduce(function (sum, p) {
             return sum + p.pct;
-        }, 0) / list.length);
+        }, 0) / list.length;
         const end = list[list.length - 1].pct;
         let h30 = null;
         const first = list[0], last = list[list.length - 1];
@@ -1125,14 +1133,50 @@
             });
             h30 = best.pct;
         }
-        return {points: list, peak: peak, avg: avg, end: end, h30: h30};
+        return {
+            points: list,
+            avg: Math.round(avgRaw * 10) / 10,
+            end: end,
+            h30: h30,
+            maxPct: maxPct,
+            top: niceCeil(Math.max(maxPct, 0.01) * 1.1)
+        };
+    }
+
+    /** 各平台的累计观看是否可用：抖音/B站有，快手等可能没有 */
+    function hasTotalView(metrics) {
+        return (metrics || []).some(function (m) {
+            return m.totalView !== null && m.totalView !== undefined && Number(m.totalView) > 0;
+        });
+    }
+
+    /** 纵轴上界取「好看」的刻度：1 / 2 / 2.5 / 5 × 10^n */
+    function niceCeil(value) {
+        const v = Number(value);
+        if (!(v > 0)) return 1;
+        const exp = Math.floor(Math.log(v) / Math.LN10);
+        const base = Math.pow(10, exp);
+        const steps = [1, 2, 2.5, 5, 10];
+        for (let i = 0; i < steps.length; i++) {
+            const candidate = steps[i] * base;
+            if (candidate >= v - 1e-9) return candidate;
+        }
+        return 10 * base;
+    }
+
+    /** 百分比文本：≥10% 保留一位，其余两位，去掉末尾多余的 0 */
+    function fmtPct(value) {
+        const n = Number(value) || 0;
+        const s = n >= 10 ? n.toFixed(1) : n.toFixed(2);
+        return s.replace(/\.?0+$/, "") + "%";
     }
 
     /**
-     * 留存曲线：纵轴固定 0-100%，避免不同场次峰值差异把曲线压扁
+     * 在场率曲线：纵轴按本场峰值自适应（0 ~ top%），曲线形状反映「越来人越稀释」
      */
     function retentionSvg(retention) {
         const points = retention.points;
+        const top = retention.top;
         const width = 520, height = 150, padL = 6, padR = 6, padT = 14, padB = 18;
         const innerW = width - padL - padR;
         const innerH = height - padT - padB;
@@ -1140,7 +1184,7 @@
             return padL + innerW * (i / (points.length - 1));
         };
         const yOf = function (v) {
-            return padT + innerH * (1 - v / 100);
+            return padT + innerH * (1 - v / top);
         };
 
         let line = "";
@@ -1151,12 +1195,13 @@
             + " L" + padL + " " + (height - padB) + " Z";
 
         let grid = "";
-        [25, 50, 75].forEach(function (v) {
-            const y = yOf(v).toFixed(1);
+        [0.25, 0.5, 0.75].forEach(function (k) {
+            const y = yOf(top * k).toFixed(1);
             grid += '<line x1="' + padL + '" y1="' + y + '" x2="' + (width - padR) + '" y2="' + y
                 + '" stroke="#eef0f6" stroke-dasharray="3 4"/>'
                 + '<text x="' + (padL + 2) + '" y="' + (y - 2)
-                + '" stroke="#fff" stroke-width="2" paint-order="stroke" font-size="9" fill="#b3b9c9">' + v + "%</text>";
+                + '" stroke="#fff" stroke-width="2" paint-order="stroke" font-size="9" fill="#b3b9c9">'
+                + fmtPct(top * k) + "</text>";
         });
 
         return '<svg data-chart="retention" viewBox="0 0 ' + width + " " + height + '" preserveAspectRatio="none">'
@@ -1167,7 +1212,7 @@
             + '<path d="' + area + '" fill="url(#g2)"/>'
             + '<path d="' + line + '" fill="none" stroke="#10b981" stroke-width="1.8" stroke-linejoin="round"/>'
             + '<text x="' + (width - padR) + '" y="' + (padT - 3)
-            + '" font-size="10" fill="#8b93a7" text-anchor="end">采样峰值 ' + num(retention.peak) + "</text>"
+            + '" font-size="10" fill="#8b93a7" text-anchor="end">峰值 ' + fmtPct(retention.maxPct) + "</text>"
             + '<text x="' + padL + '" y="' + (height - 4) + '" font-size="10" fill="#8b93a7">'
             + esc(shortTime(points[0].timeStr || points[0].ts)) + "</text>"
             + '<text x="' + (width - padR) + '" y="' + (height - 4)
