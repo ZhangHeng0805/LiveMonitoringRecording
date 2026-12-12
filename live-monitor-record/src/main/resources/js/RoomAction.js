@@ -663,6 +663,12 @@ function openAddRoomForm() {
                         if (delayRaw !== "" && (isNaN(delayIntervalSec) || delayIntervalSec < 10)) {
                             return showError("刷新频率必须是大于等于 10 的整数");
                         }
+                        const cookieGuestChecked = !!(document.getElementById("cookieGuest") || {}).checked;
+                        const cookieValueInput = (document.getElementById("cookieValue").value || "").trim();
+                        // 选错平台的 Cookie 文件直接拦下，避免抖音房间带着 B 站登录态跑
+                        if (!cookieGuestChecked && cookieFilePlatformMismatch(cookieValueInput, platformSelect)) {
+                            return showError("选中的 Cookie 文件属于其它平台，请选择 " + (platformName[platformSelect] || platformSelect) + " 的 Cookie 文件");
+                        }
                         errorElement.classList.add("hidden");
 
                         submitting = true;
@@ -696,9 +702,9 @@ function openAddRoomForm() {
                                     openSubtitle: document.getElementById("openSubtitle").checked,
                                     isLoop: document.getElementById("isLoop").checked,
                                     recordQuality: document.getElementById("recordQuality").value,
-                                    cookie: (document.getElementById("cookieGuest") || {}).checked
+                                    cookie: cookieGuestChecked
                                         ? "guest"
-                                        : (document.getElementById("cookieValue").value.trim() || null),
+                                        : (cookieValueInput || null),
                                     xiZhiUrl: document.getElementById("xiZhiUrl").value.trim() || null,
                                 },
                             }).then((msg) => {
@@ -747,7 +753,7 @@ function openAddRoomForm() {
 
         function reloadAddCookieFiles() {
             loadCookieFileOptions(platformSelectDom ? platformSelectDom.value : "", addCookieSelect,
-                addCookieTextarea ? addCookieTextarea.value : "");
+                addCookieTextarea ? addCookieTextarea.value : "", addCookieTextarea);
         }
 
         if (addCookieGuest) addCookieGuest.addEventListener("change", syncAddCookieMode);
@@ -1082,6 +1088,13 @@ function openRoomSettingForm(roomKey, room) {
                         const xiZhiUrlInput = document.getElementById("xiZhiUrl").value.trim();
                         const saveToFile = document.getElementById("saveToFile").checked;
 
+                        // 选错平台的 Cookie 文件不写回去，否则这个房间会拿别的平台登录态发请求
+                        if (!guestOnly && cookieFilePlatformMismatch(cookieValueInput, room.platform)) {
+                            errorElement.textContent = "选中的 Cookie 文件属于其它平台，请选择 " + (platformName[room.platform] || room.platform) + " 的 Cookie 文件";
+                            errorElement.classList.remove("hidden");
+                            return;
+                        }
+
                         submitting = true;
                         const saveBtn = modalFooter.querySelector("button:last-child");
                         if (saveBtn) {
@@ -1300,19 +1313,35 @@ function openRoomSettingForm(roomKey, room) {
         if (cookieReloadBtn) {
             cookieReloadBtn.addEventListener("click", function () {
                 loadCookieFileOptions(room.platform, cookieSelect,
-                    (cookieTextarea && cookieTextarea.value) || initialCookie);
+                    (cookieTextarea && cookieTextarea.value) || initialCookie, cookieTextarea);
             });
         }
 
         syncCookieMode();
-        loadCookieFileOptions(room.platform, cookieSelect, initialCookie);
+        loadCookieFileOptions(room.platform, cookieSelect, initialCookie, cookieTextarea);
+}
+
+/**
+ * 选中的 Cookie 文件是否属于别的平台（把 file:cookie/Bili.cookie 填到了抖音房间）。
+ * 平台枚举名与 Cookie 文件前缀一致（DouYin / Bili / KuaiShou）。
+ */
+function cookieFilePlatformMismatch(value, platform) {
+    const text = String(value || "").trim();
+    if (!platform || text.indexOf("file:") !== 0) return false;
+    const name = text.substring(5).replace(/\\/g, "/").split("/").pop() || "";
+    return ["DouYin", "Bili", "KuaiShou"].some(function (p) {
+        return p.toLowerCase() !== String(platform).toLowerCase() && name.indexOf(p) === 0;
+    });
 }
 
 /**
  * 拉取某平台已保存的 Cookie 文件，填充下拉。
- * 接口只给文件名/账号标识/是否最新，Cookie 正文始终留在后端。
+ * 接口只给文件名/昵称/账号标识/是否最新，Cookie 正文始终留在后端。
+ * 列表按平台过滤；换平台后如果原来选的引用不在新列表里，顺手清掉输入框里的旧值。
+ *
+ * @param valueInput 与该下拉联动的 Cookie 输入框（可空）
  */
-function loadCookieFileOptions(platform, select, currentValue) {
+function loadCookieFileOptions(platform, select, currentValue, valueInput) {
     if (!select) return Promise.resolve();
     const keep = String(currentValue || "");
     select.innerHTML = `<option value="">正在读取 cookie 目录…</option>`;
@@ -1337,6 +1366,10 @@ function loadCookieFileOptions(platform, select, currentValue) {
         if (keep.indexOf("file:") === 0) {
             const exists = files.some(function (f) { return "file:" + f.file === keep; });
             select.value = exists ? keep : "";
+            // 换平台后旧引用不在列表里：把输入框里的旧文件引用一起清掉，避免带着别的平台 Cookie 提交
+            if (!exists && valueInput && valueInput.value.trim() === keep) {
+                valueInput.value = "";
+            }
         }
         return files;
     }).catch(function (e) {

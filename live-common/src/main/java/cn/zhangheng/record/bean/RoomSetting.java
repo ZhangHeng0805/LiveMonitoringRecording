@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.record.bean.enums.RecordQuality;
 import lombok.Data;
 import lombok.ToString;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * 房间级运行时配置：只保留单个直播间真正会用到的字段。
@@ -19,6 +20,7 @@ import lombok.ToString;
  * @version: 1.0
  */
 @Data
+@Slf4j
 @ToString(exclude = {"cookie"})
 public class RoomSetting {
     /** 监听/刷新间隔（秒） */
@@ -85,11 +87,38 @@ public class RoomSetting {
                 // 「仅游客」哨兵值：保留标记，但不把 guest 当成 Cookie 传下去
                 roomSetting.guestOnly = true;
                 roomSetting.cookie = null;
+            } else if (isOtherPlatformFile(platformCookie, platform)) {
+                // 选错平台的 Cookie 文件：宁可回落全局，也不能拿 B 站登录态去请求抖音
+                log.warn("房间 Cookie 指向其它平台的文件，已忽略：{}（当前平台 {}）", platformCookie, platform);
+                roomSetting.cookie = null;
             } else {
                 roomSetting.cookie = platformCookie;
             }
         }
         return roomSetting;
+    }
+
+    /**
+     * Cookie 是否指向别的平台的文件（例如抖音房间配了 {@code file:cookie/Bili.cookie}）。
+     * <p>
+     * {@link Room.Platform} 的枚举名与 Cookie 文件前缀一致（DouYin / Bili / KuaiShou），
+     * 文件名以别的平台名开头就认定是那个平台的登录态；自定义命名不去猜，照旧放行。
+     */
+    private static boolean isOtherPlatformFile(String cookie, Room.Platform platform) {
+        if (StrUtil.isBlank(cookie) || !cookie.startsWith("file:")) {
+            return false;
+        }
+        String path = cookie.substring("file:".length()).trim().replace('\\', '/');
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        for (Room.Platform other : Room.Platform.values()) {
+            if (other == platform) {
+                continue;
+            }
+            if (name.startsWith(other.name())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

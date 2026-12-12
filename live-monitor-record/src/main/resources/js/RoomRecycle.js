@@ -379,7 +379,7 @@ async function renderRecycleDetail(wrapDom) {
     }
     if (cookieReloadBtn) {
         cookieReloadBtn.addEventListener("click", function () {
-            loadCookieFileOptions(room.platform, cookieSelect, cookieInput.value.trim() || initialCookie);
+            loadCookieFileOptions(room.platform, cookieSelect, cookieInput.value.trim() || initialCookie, cookieInput);
         });
     }
     if (cookieClearBtn) {
@@ -401,7 +401,7 @@ async function renderRecycleDetail(wrapDom) {
     }
 
     syncCookieMode();
-    loadCookieFileOptions(room.platform, cookieSelect, initialCookie);
+    loadCookieFileOptions(room.platform, cookieSelect, initialCookie, cookieInput);
 
     // 彻底删除
     wrapDom.querySelector("button.deleteRoom-btn").addEventListener("click", function () {
@@ -429,7 +429,13 @@ async function renderRecycleDetail(wrapDom) {
         room.isAutoRecord = wrapDom.querySelector("input.isAutoRecord").checked;
         const xiZhiUrl = wrapDom.querySelector("input.xiZhiUrl").value.trim();
         room.setting.xiZhiUrl = xiZhiUrl.length > 0 ? xiZhiUrl : null;
-        room.setting.cookie = resolveCookieValue();
+        const cookieValue = resolveCookieValue();
+        if (cookieValue && cookieValue !== "guest" && cookieFilePlatformMismatch(cookieValue, room.platform)) {
+            notifyDialog("选中的 Cookie 文件属于其它平台，请选择 " + platformLabel(room.platform) + " 的 Cookie 文件",
+                {title: "Cookie 平台不匹配", tone: "warn"});
+            return;
+        }
+        room.setting.cookie = cookieValue;
         recoverRoom(path, room);
     });
 }
