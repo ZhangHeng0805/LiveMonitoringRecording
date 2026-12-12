@@ -40,6 +40,11 @@ public class KuaiShouRoom extends Room {
 
     @Override
     public void initSetting(RoomSetting setting) {
+        if (setting != null && setting.isGuestOnly()) {
+            // 仅游客：清掉可能残留的登录 Cookie，实际请求由 KuaiShouService 兜底游客身份
+            setCookie(null);
+            return;
+        }
         String cookie = Setting.parseCookie(setting.getCookie());
         if (StrUtil.isNotBlank(cookie))
             setCookie(cookie);

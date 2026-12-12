@@ -271,6 +271,21 @@ public class Setting {
         return null;
     }
 
+    /**
+     * 房间级 Cookie 的哨兵值：表示这个房间<b>不使用任何账号 Cookie</b>，按游客身份请求。
+     * <p>
+     * 不能直接用空串表示——空串的语义是「沿用全局/平台默认 Cookie」，两者必须区分开。
+     * Cookie 串里一定带 {@code =}，所以 {@code guest} 不会和真实 Cookie 撞车。
+     * 由 {@link RoomSetting#from(Setting, Room.Platform)} 翻译成 {@code guestOnly}，
+     * 不会真的当作 Cookie 发出去。
+     */
+    public static final String COOKIE_GUEST = "guest";
+
+    /** 判断房间 Cookie 配置是不是「仅游客」哨兵值 */
+    public static boolean isGuestCookie(String cookie) {
+        return cookie != null && COOKIE_GUEST.equalsIgnoreCase(cookie.trim());
+    }
+
 
     /**
      * 抖音的Cookie

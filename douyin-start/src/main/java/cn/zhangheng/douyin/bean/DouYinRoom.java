@@ -97,6 +97,13 @@ public class DouYinRoom extends Room {
 
     @Override
     public void initSetting(RoomSetting setting) {
+        if (setting != null && setting.isGuestOnly()) {
+            // 房间显式选了「不使用账号 Cookie」：清掉已注入的登录态并交还账号租约，
+            // 后面的接口请求、浏览器、弹幕连接都按游客走，不再从账号池抢账号
+            DouYinAccountPool.releaseFor(this);
+            setCookie(null);
+            return;
+        }
         String cookie = Setting.parseCookie(setting.getCookie());
         if (StrUtil.isBlank(cookie)) {
             // 房间没配 Cookie 时用平台登录池（DouYinLogin 的产物），

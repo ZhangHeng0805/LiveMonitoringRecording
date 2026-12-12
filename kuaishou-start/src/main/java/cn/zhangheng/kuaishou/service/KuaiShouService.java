@@ -10,6 +10,7 @@ import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.browser.header.BrowserHeader;
 import cn.zhangheng.browser.header.BrowserHeaderStore;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.health.RiskControlMonitor;
 import cn.zhangheng.record.okhttp.OkHttpUtil;
@@ -107,7 +108,16 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
 
     /** 是否配置了登录 Cookie：游客态快手会隐藏在线人数，也更容易被风控 */
     public boolean hasLoginCookie() {
+        if (isGuestOnly()) {
+            return false;
+        }
         return StrUtil.isNotBlank(room.getCookie()) || StrUtil.isNotBlank(CookieJar.get(CookiePlatform.KuaiShou));
+    }
+
+    /** 房间是否显式选了「不使用账号 Cookie」 */
+    private boolean isGuestOnly() {
+        RoomSetting setting = room.getSetting();
+        return setting != null && setting.isGuestOnly();
     }
 
     public static void main(String[] args) {
@@ -195,15 +205,18 @@ public class KuaiShouService extends RoomService<KuaiShouRoom> {
      * 中间这层是新增的：用 {@code KuaiShouLogin} 扫码登录后，不必再手动往每个房间粘 Cookie。
      */
     private void applyCookie() {
-        String roomCookie = room.getCookie();
-        if (StrUtil.isNotBlank(roomCookie)) {
-            headerUtil.setCookie(roomCookie);
-            return;
-        }
-        String jarCookie = CookieJar.get(CookiePlatform.KuaiShou);
-        if (StrUtil.isNotBlank(jarCookie)) {
-            headerUtil.setCookie(jarCookie);
-            return;
+        // 房间选了「仅游客」：直接跳到最后一层，不读房间 Cookie，也不读平台主 Cookie
+        if (!isGuestOnly()) {
+            String roomCookie = room.getCookie();
+            if (StrUtil.isNotBlank(roomCookie)) {
+                headerUtil.setCookie(roomCookie);
+                return;
+            }
+            String jarCookie = CookieJar.get(CookiePlatform.KuaiShou);
+            if (StrUtil.isNotBlank(jarCookie)) {
+                headerUtil.setCookie(jarCookie);
+                return;
+            }
         }
         String guestCookie = getGuestCookie();
         if (StrUtil.isNotBlank(guestCookie)) {

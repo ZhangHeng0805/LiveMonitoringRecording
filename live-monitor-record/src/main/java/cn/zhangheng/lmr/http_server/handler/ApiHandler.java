@@ -127,6 +127,8 @@ public class ApiHandler extends AnnotationHandler {
                 if (StrUtil.isNotBlank(cookie) && !"null".equalsIgnoreCase(cookie)) {
                     settingMap.put("cookie", cookie.length() > 100 ? cookie.substring(0, 100) + "......" : cookie);
                 }
+                // 房间是否显式选了「仅游客」：面板据此回显开关状态
+                settingMap.put("guestOnly", roomSetting.isGuestOnly());
                 settingMap.put("delayIntervalSec", roomSetting.getDelayIntervalSec());
                 settingMap.put("isLoop", roomSetting.isLoop());
                 settingMap.put("openSubtitle", roomSetting.isOpenSubtitle());

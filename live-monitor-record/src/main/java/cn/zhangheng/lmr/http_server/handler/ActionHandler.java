@@ -5,6 +5,8 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.zhangheng.browser.factory.PlaywrightBrowserFactory;
+import cn.zhangheng.browser.cookie.CookieFileCatalog;
+import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.douyin.browser.DouYinUrlParse;
 import cn.zhangheng.record.activation.TrialState;
@@ -43,6 +45,8 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
@@ -557,6 +561,33 @@ public class ActionHandler extends AnnotationHandler {
         } else {
             msg.setCode(1);
         }
+    }
+
+    /**
+     * 房间设置里「选择已登录 Cookie」：列出 cookie/ 目录下该平台已保存的文件。
+     * <p>
+     * 只读、只返回文件元信息（文件名、账号标识、是否最新、是否仍带登录态），
+     * <b>不返回 Cookie 正文</b>，所以走普通令牌即可。
+     */
+    @Endpoint(value = "/cookieFiles", auth = AuthPolicy.NORMAL, match = Endpoint.Match.EXACT)
+    public void cookieFiles(RequestContext ctx) {
+        Message<Object> msg = ctx.message();
+        String platformName = ctx.query().get("platform");
+        CookiePlatform platform = CookiePlatform.of(platformName);
+        if (platform == null) {
+            msg.setCode(1);
+            msg.setMessage("不支持的平台：" + platformName);
+            return;
+        }
+        List<Map<String, Object>> files = CookieFileCatalog.list(platform);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("platform", platform.name());
+        data.put("prefix", platform.getFilePrefix());
+        data.put("files", files);
+        msg.setData(data);
+        msg.setMessage(files.isEmpty()
+                ? "该平台还没有保存过 Cookie，可先用登录脚本登录一次"
+                : "已找到 " + files.size() + " 份 Cookie 文件");
     }
 
     /**

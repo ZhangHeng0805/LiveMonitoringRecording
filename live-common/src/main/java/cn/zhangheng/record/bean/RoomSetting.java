@@ -34,6 +34,14 @@ public class RoomSetting {
     /** 当前平台生效的 Cookie（可能是 file: 写法，读取时交给 {@link Setting#parseCookie(String)}） */
     @PropIgnore
     private String cookie;
+    /**
+     * 仅使用游客身份：房间配置里选了「不使用账号 Cookie」时为 true。
+     * <p>
+     * 此时 {@link #cookie} 为 null，各平台的 initSetting / 账号池都会跳过登录态与账号租约，
+     * 直接按游客请求，避免这个房间动用（并占用）登录账号。
+     */
+    @PropIgnore
+    private boolean guestOnly;
     /** 房间级息知地址，空表示该房间不单独推送 */
     @PropIgnore
     private String xiZhiUrl;
@@ -59,18 +67,26 @@ public class RoomSetting {
         roomSetting.xiZhiUrl = setting.getXiZhiUrl();
         roomSetting.douyinGuestRotateTimes = setting.getDouyinGuestRotateTimes();
         if (platform != null) {
+            String platformCookie = null;
             switch (platform) {
                 case Bili:
-                    roomSetting.cookie = setting.getCookieBili();
+                    platformCookie = setting.getCookieBili();
                     break;
                 case DouYin:
-                    roomSetting.cookie = setting.getCookieDouYin();
+                    platformCookie = setting.getCookieDouYin();
                     break;
                 case KuaiShou:
-                    roomSetting.cookie = setting.getCookieKuaiShou();
+                    platformCookie = setting.getCookieKuaiShou();
                     break;
                 default:
                     break;
+            }
+            if (Setting.isGuestCookie(platformCookie)) {
+                // 「仅游客」哨兵值：保留标记，但不把 guest 当成 Cookie 传下去
+                roomSetting.guestOnly = true;
+                roomSetting.cookie = null;
+            } else {
+                roomSetting.cookie = platformCookie;
             }
         }
         return roomSetting;

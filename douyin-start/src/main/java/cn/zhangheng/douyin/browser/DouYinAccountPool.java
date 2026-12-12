@@ -5,6 +5,7 @@ import cn.zhangheng.browser.cookie.CookieJar;
 import cn.zhangheng.browser.cookie.CookiePlatform;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.douyin.bean.DouYinRoom;
+import cn.zhangheng.record.bean.RoomSetting;
 import cn.zhangheng.record.bean.Setting;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -172,6 +173,14 @@ public final class DouYinAccountPool {
             return true;
         }
         String roomKey = room.getRoomKey();
+        // 房间设置里选了「仅游客」：不抢账号、不占账号，整场用游客 Cookie
+        RoomSetting roomSetting = room.getSetting();
+        if (roomSetting != null && roomSetting.isGuestOnly()) {
+            if (NO_ACCOUNT_NOTIFIED.add(roomKey)) {
+                log.info("直播间[{}]配置为仅游客身份，不占用抖音账号（{}）", room.getId(), roomKey);
+            }
+            return false;
+        }
         // 房间自己配了 Cookie：只要它是个账号且没人占，优先用它
         String configured = room.getCookie();
         String configuredId = CookiePlatform.DouYin.accountId(configured);

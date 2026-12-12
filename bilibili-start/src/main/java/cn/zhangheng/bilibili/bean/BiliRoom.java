@@ -92,9 +92,16 @@ public class BiliRoom extends Room {
      * reset 会清空房间 Cookie，重新进入直播时也会经过这里恢复。
      */
     public void ensureCookie() {
+        RoomSetting setting = getSetting();
+        // 房间选了「仅游客」：只看游客 Cookie，不读登录态，也不被配置里的登录 Cookie 顶回来
+        if (setting != null && setting.isGuestOnly()) {
+            if (StrUtil.isBlank(getCookie()) || "null".equalsIgnoreCase(getCookie())) {
+                setCookie(BiliCookieUtil.getGuestCookie());
+            }
+            return;
+        }
         String existing = getCookie();
         if (StrUtil.isNotBlank(existing) && !"null".equalsIgnoreCase(existing)) return;
-        RoomSetting setting = getSetting();
         String cookie = setting == null ? null : Setting.parseCookie(setting.getCookie());
         if (StrUtil.isBlank(cookie) || "null".equalsIgnoreCase(cookie)) {
             cookie = BiliCookieUtil.getGuestCookie();
