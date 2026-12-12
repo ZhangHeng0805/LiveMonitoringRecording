@@ -10,6 +10,7 @@ import cn.zhangheng.record.bean.enums.RunMode;
 
 import com.zhangheng.file.FileUtil;
 import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +23,7 @@ import java.nio.charset.StandardCharsets;
  * @description: 配置类
  */
 @Data
+@Slf4j
 @PropertiesConfig(path = Constant.Setting_Name)
 public class Setting {
 
@@ -261,14 +263,35 @@ public class Setting {
     private String cookieBili;
 
 
+    /**
+     * 解析 Cookie 配置：{@code file:} 引用读文件，其余按 Cookie 正文处理。
+     * <p>
+     * 文件被删/改名/读不了时返回 null（当成「没配置」），由各平台回落到游客 Cookie；
+     * 这里绝不能抛异常——调用点在房间初始化与请求头组装里，抛出去会让整个房间停摆。
+     */
     public static String parseCookie(String cookie) {
-        if (StrUtil.isNotBlank(cookie)) {
-            if (cookie.startsWith("file:")) {
-                cookie = FileUtil.readString(new File(cookie.substring(5).trim()), StandardCharsets.UTF_8).trim();
-            }
+        if (StrUtil.isBlank(cookie)) {
+            return null;
+        }
+        if (!cookie.startsWith("file:")) {
             return cookie;
         }
-        return null;
+        String path = cookie.substring("file:".length()).trim();
+        if (path.isEmpty()) {
+            return null;
+        }
+        File file = new File(path);
+        if (!file.isFile()) {
+            log.warn("Cookie 文件不存在，按未配置处理：{}", path);
+            return null;
+        }
+        try {
+            String text = FileUtil.readString(file, StandardCharsets.UTF_8);
+            return StrUtil.isBlank(text) ? null : text.trim();
+        } catch (Exception e) {
+            log.warn("读取 Cookie 文件失败，按未配置处理：{}（{}）", path, e.getMessage());
+            return null;
+        }
     }
 
     /**
