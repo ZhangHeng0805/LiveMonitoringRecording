@@ -216,6 +216,15 @@
         .nic .top b { font-weight: 600; }
         .nic .top .tag { margin-left: auto; }
         .nic .addr { margin-top: 4px; font-size: 11.5px; color: var(--text-2); overflow-wrap: anywhere; }
+        /* 默认只展开 2 条网卡，其余折叠，避免网络卡片把页面拉得很长 */
+        .nic-more[hidden] { display: none; }
+        .nic-more .nic:last-child { border-bottom: 0; }
+        .nic-toggle {
+            width: 100%; margin-top: 8px; height: 28px; border-radius: 8px; cursor: pointer;
+            border: 1px dashed #d8dbe6; background: #fafbff; color: var(--text-2); font-size: 12px;
+            transition: border-color .15s, color .15s, background .15s;
+        }
+        .nic-toggle:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 
         .empty { padding: 18px 6px; text-align: center; color: #9aa0ae; font-size: 12.5px; }
 
@@ -785,27 +794,41 @@
             $('#jvmArgs').textContent = args;
         }
 
+        // 网卡超过 2 条时折叠后面的，刷新时保持用户的展开状态
+        let nicExpanded = false;
+
+        function nicHtml(nic) {
+            const state = nic.up ? '<span class="tag ok">已启用</span>' : '<span class="tag err">未启用</span>';
+            const flags = [];
+            if (nic.loopback) flags.push('回环');
+            if (nic.virtual) flags.push('虚拟');
+            const addresses = Array.isArray(nic.addresses) && nic.addresses.length
+                ? nic.addresses.join(' · ') : '无地址';
+            return '<div class="nic">' +
+                '<div class="top"><b>' + esc(nic.name) + '</b>' +
+                '<span class="tag blue">' + esc(nic.displayName || '—') + '</span>' +
+                (flags.length ? '<span class="tag">' + esc(flags.join(' / ')) + '</span>' : '') +
+                state + '</div>' +
+                '<div class="addr">MAC ' + esc(nic.mac || '—') + ' · MTU ' + esc(nic.mtu) + '</div>' +
+                '<div class="addr">' + esc(addresses) + '</div></div>';
+        }
+
         function renderNetwork(d) {
             const nics = Array.isArray(d.network) ? d.network : [];
             if (!nics.length) {
                 $('#nics').innerHTML = '<div class="empty">未读取到网卡信息</div>';
                 return;
             }
-            $('#nics').innerHTML = nics.map((nic) => {
-                const state = nic.up ? '<span class="tag ok">已启用</span>' : '<span class="tag err">未启用</span>';
-                const flags = [];
-                if (nic.loopback) flags.push('回环');
-                if (nic.virtual) flags.push('虚拟');
-                const addresses = Array.isArray(nic.addresses) && nic.addresses.length
-                    ? nic.addresses.join(' · ') : '无地址';
-                return '<div class="nic">' +
-                    '<div class="top"><b>' + esc(nic.name) + '</b>' +
-                    '<span class="tag blue">' + esc(nic.displayName || '—') + '</span>' +
-                    (flags.length ? '<span class="tag">' + esc(flags.join(' / ')) + '</span>' : '') +
-                    state + '</div>' +
-                    '<div class="addr">MAC ' + esc(nic.mac || '—') + ' · MTU ' + esc(nic.mtu) + '</div>' +
-                    '<div class="addr">' + esc(addresses) + '</div></div>';
-            }).join('');
+            const visible = nics.slice(0, 2).map(nicHtml).join('');
+            const rest = nics.slice(2);
+            if (!rest.length) {
+                $('#nics').innerHTML = visible;
+                return;
+            }
+            $('#nics').innerHTML = visible +
+                '<div class="nic-more"' + (nicExpanded ? '' : ' hidden') + '>' + rest.map(nicHtml).join('') + '</div>' +
+                '<button type="button" class="nic-toggle" data-count="' + rest.length + '">' +
+                (nicExpanded ? '收起其余网卡' : '展开其余 ' + rest.length + ' 个网卡') + '</button>';
         }
 
         function renderProps(d) {
@@ -957,6 +980,15 @@
         }
 
         $('#btnRefresh').addEventListener('click', function () { load(); });
+        // 网卡折叠开关：直接切显示状态，不重建整块（下次刷新按 nicExpanded 保持）
+        $('#nics').addEventListener('click', function (e) {
+            const btn = e.target.closest('.nic-toggle');
+            if (!btn) return;
+            nicExpanded = !nicExpanded;
+            const more = $('#nics').querySelector('.nic-more');
+            if (more) more.hidden = !nicExpanded;
+            btn.textContent = nicExpanded ? '收起其余网卡' : ('展开其余 ' + (btn.dataset.count || '') + ' 个网卡');
+        });
         $('#btnVerify').addEventListener('click', openKeyModal);
         $('#keyCancel').addEventListener('click', closeKeyModal);
         $('#keyOk').addEventListener('click', submitKey);
