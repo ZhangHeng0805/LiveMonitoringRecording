@@ -3,7 +3,10 @@ package cn.zhangheng.record.service;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.common.jmx.JmxOperation;
 import cn.zhangheng.common.jmx.JmxRegisterUtil;
+import cn.zhangheng.common.setting.ConfigKit;
+import cn.zhangheng.record.alert.AlertService;
 import cn.zhangheng.record.bean.Room;
+import cn.zhangheng.record.bean.Setting;
 import cn.zhangheng.record.bean.Task;
 import cn.zhangheng.record.health.DanmakuHealthSnapshot;
 import cn.zhangheng.record.health.RefreshHealthSnapshot;
@@ -47,6 +50,13 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
         this.room = room;
         roomService = getRoomService(room);
         state = State.NOT_LIVING;
+        // 风控暂停/降频要能主动告警：冷却表与统计都是进程级的，这里注入的只是「推给谁」。
+        // 告警渠道走全局 Setting（房间级 RoomSetting 只是配置投影，不含渠道信息）
+        try {
+            RiskControlMonitor.installAlert(new AlertService(ConfigKit.get(Setting.class)));
+        } catch (Exception e) {
+            log.debug("风控告警出口初始化失败（不影响监听）：{}", e.getMessage());
+        }
     }
 
     protected abstract S getRoomService(R room);

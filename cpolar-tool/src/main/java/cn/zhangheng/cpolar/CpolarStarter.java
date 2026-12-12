@@ -61,6 +61,27 @@ public class CpolarStarter {
     private volatile String publicUrl;
     @Getter
     private volatile long updateGitTime;
+    /** cpolar 进程最后一次退出的退出码，-1 表示还没退出过 */
+    @Getter
+    private volatile int lastExitCode = -1;
+    /** cpolar 进程最后一次退出的时间 */
+    @Getter
+    private volatile long lastExitTime;
+    /** 退出说明，方便告警里带上下文 */
+    @Getter
+    private volatile String lastExitDetail;
+    /**
+     * 是否由外部主动调用 {@link #stop(boolean)} 停止。
+     * true 表示「我们让它停的」，false 表示它自己退出了——后者才需要告警。
+     */
+    @Getter
+    private volatile boolean stopRequested;
+    /** 最近一次 Git 同步失败的时间，0 表示从未失败 */
+    @Getter
+    private volatile long lastGitFailTime;
+    /** 最近一次 Git 同步失败的原因 */
+    @Getter
+    private volatile String lastGitFailReason;
     // 单独业务线程池执行git操作
     private AsyncTaskQueue gitTask;
     private CronTask cronTask;
@@ -109,6 +130,11 @@ public class CpolarStarter {
         try {
             init();
             localCommand[1] = String.valueOf(port);
+            // 新一轮启动：复位「主动停止」标记，否则上一轮 stop() 留下的 true 会掩盖这次异常退出
+            stopRequested = false;
+            lastExitCode = -1;
+            lastExitTime = 0L;
+            lastExitDetail = null;
             System.out.println("=====启动HTTP端口映射 " + port + "=====");
             highLog("运行命令: " + String.join(" ", localCommand), "info");
             if (!Files.exists(Paths.get(cpolarSetting.getExePath()))) {
@@ -131,16 +157,30 @@ public class CpolarStarter {
             thread.start();
             int i = process.waitFor();
             highLog("程序退出码:" + i, "info");
+            lastExitCode = i;
+            lastExitTime = System.currentTimeMillis();
+            lastExitDetail = "进程退出码 " + i + (stopRequested ? "（主动停止）" : "（非主动退出）");
             publicUrl = null;
         } catch (Exception e) {
             highLog("启动运行异常:" + ThrowableUtil.getAllCauseMessage(e), "error");
             throw new RuntimeException("cpolar工具启动异常", e);
         } finally {
-            stop(false);
+            // 这里是进程自己结束或启动失败，不算外部主动停止，交给上层判断是否需要告警
+            stop(false, false);
         }
     }
 
     public void stop(boolean force) {
+        stop(force, true);
+    }
+
+    /**
+     * @param requested true 表示由外部主动停止（面板、销毁、关停）；false 表示进程自身退出后的收尾
+     */
+    private void stop(boolean force, boolean requested) {
+        if (requested) {
+            stopRequested = true;
+        }
         isRunning = false;
         if (gitTask != null) {
             gitTask.forceShutdown();
@@ -270,14 +310,18 @@ public class CpolarStarter {
                 @Override
                 public void onFailure(Throwable e) {
                     isGitRunning = false;
-                    highLog("更新提交Git文件失败（共尝试 " + gitAttempt.get() + " 次）:" + ThrowableUtil.getAllCauseMessage(e), "error");
+                    lastGitFailTime = System.currentTimeMillis();
+                    lastGitFailReason = ThrowableUtil.getAllCauseMessage(e);
+                    highLog("更新提交Git文件失败（共尝试 " + gitAttempt.get() + " 次）:" + lastGitFailReason, "error");
                 }
             });
         } catch (Exception e) {
             // 队列未启动/拒绝提交等异常时复位，避免 isGitRunning 永久为 true 导致后续无法再触发
             isGitRunning = false;
             gitAttempt.set(0);
-            highLog("提交Git同步任务失败:" + ThrowableUtil.getAllCauseMessage(e), "error");
+            lastGitFailTime = System.currentTimeMillis();
+            lastGitFailReason = ThrowableUtil.getAllCauseMessage(e);
+            highLog("提交Git同步任务失败:" + lastGitFailReason, "error");
             throw new RuntimeException("提交Git同步任务失败", e);
         }
     }

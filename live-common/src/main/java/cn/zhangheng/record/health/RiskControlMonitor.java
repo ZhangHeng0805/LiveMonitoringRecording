@@ -1,6 +1,8 @@
 package cn.zhangheng.record.health;
 
 import cn.hutool.core.util.StrUtil;
+import cn.zhangheng.record.alert.AlertLevel;
+import cn.zhangheng.record.alert.AlertService;
 import cn.zhangheng.record.bean.Room;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -82,6 +84,21 @@ public final class RiskControlMonitor {
     private static final Map<String, Long> LAST_HIT = new ConcurrentHashMap<>();
     /** 进程级降频截止时间 */
     private static volatile long slowdownUntil = 0L;
+    /** 降频是否处于「已告警未恢复」状态，用于只发一次降频/恢复通知 */
+    private static volatile boolean slowdownAlerted = false;
+
+    /**
+     * 告警出口。由 {@link cn.zhangheng.record.service.RoomMonitor} 启动时注入：
+     * 风控属于平台侧问题，走「监听通知」分类，和录制/弹幕异常同一个渠道，不额外加配置项。
+     */
+    private static volatile AlertService ALERT;
+
+    /** 注入告警出口（可重复调用，多房间共用同一份 Setting 时等价） */
+    public static void installAlert(AlertService service) {
+        if (service != null) {
+            ALERT = service;
+        }
+    }
 
     private RiskControlMonitor() {
     }
@@ -109,23 +126,73 @@ public final class RiskControlMonitor {
             return;
         }
         LAST_HIT.put(dedupKey, now);
+        boolean roomPaused = false;
+        boolean slowdownStarted = false;
+        int roomHits = 0;
         synchronized (RiskControlMonitor.class) {
             rollWindow(now);
             windowTotal++;
             WINDOW_BY_KIND.merge(kind, 1, Integer::sum);
             WINDOW_BY_ROOM.merge(room, 1, Integer::sum);
 
-            int roomHits = WINDOW_BY_ROOM.get(room);
+            roomHits = WINDOW_BY_ROOM.get(room);
             if (roomHits >= ROOM_HIT_LIMIT) {
-                strike(room, now, kind);
+                roomPaused = strike(room, now, kind);
             }
             if (windowTotal >= GLOBAL_HIT_LIMIT && now >= slowdownUntil) {
                 slowdownUntil = now + SLOWDOWN_MS;
+                slowdownAlerted = true;
+                slowdownStarted = true;
                 log.warn("风控命中密度过高：60 秒内 {} 次（{}），进入降频模式 {} 分钟，所有房间轮询间隔 ×{}",
                         windowTotal, windowDetail(), SLOWDOWN_MS / 60_000L, SLOWDOWN_FACTOR);
             }
         }
         log.warn("风控命中[{}] {} {}：{}", platform, room, kind.getLabel(), detail);
+        if (roomPaused) {
+            alertRoomPaused(room, roomHits, kind);
+        }
+        if (slowdownStarted) {
+            alertSlowdown();
+        }
+    }
+
+    /** 房间刚进入暂停：早于下一轮刷新就把消息发出去，运维不用等日志翻页 */
+    private static void alertRoomPaused(String roomKey, int hits, Kind kind) {
+        RoomCool cool = COOLS.get(roomKey);
+        long coolMs = cool == null ? 0L : cool.until - System.currentTimeMillis();
+        long minutes = Math.max(1L, Math.round(coolMs / 60_000.0));
+        alert(AlertLevel.WARN, "risk-room-paused", "直播间被风控暂停 · " + roomKey,
+                "直播间 " + roomKey + " 在 1 分钟内被平台风控命中 " + hits + " 次"
+                        + "（最近一次：" + kind.getLabel() + "），已暂停该房间的刷新 " + minutes + " 分钟。\n"
+                        + "暂停期内不再向平台发请求，录制中的流与弹幕连接不受影响。\n"
+                        + "本分钟风控统计：" + summary() + "\n"
+                        + "建议：暂停结束后如果立刻又被拦，说明该出口 IP 或游客身份被盯上了，"
+                        + "可先降低 monitor.delayIntervalSec，或减少同时在监听的房间数。",
+                roomKey);
+    }
+
+    /** 全进程降频：一次事件只推一条，不按房间重复 */
+    private static void alertSlowdown() {
+        alert(AlertLevel.WARN, "risk-slowdown", "风控命中率过高，已全局降频",
+                "最近 60 秒内风控命中达到阈值，已把所有房间的轮询间隔放慢到 " + SLOWDOWN_FACTOR + " 倍，"
+                        + "持续 " + (SLOWDOWN_MS / 60_000L) + " 分钟。\n"
+                        + "本分钟风控统计：" + summary() + "\n"
+                        + "建议：这不是单个房间的问题，通常是出口 IP 请求密度过高；"
+                        + "必要时临时减少监听房间或调大 monitor.delayIntervalSec。",
+                "risk-slowdown");
+    }
+
+    /** 统一出口：告警失败绝不能影响采集主流程 */
+    private static void alert(AlertLevel level, String code, String title, String content, String source) {
+        AlertService service = ALERT;
+        if (service == null) {
+            return;
+        }
+        try {
+            service.send(level, AlertService.MONITOR_CATEGORY, code, title, content, source);
+        } catch (Exception e) {
+            log.debug("风控告警推送失败（{}）：{}", code, e.getMessage());
+        }
     }
 
     /**
@@ -145,6 +212,14 @@ public final class RiskControlMonitor {
             if (now - cool.lastHitAt >= ROOM_STRIKE_RESET_MS) {
                 cool.strikes = 0;
             }
+            if (cool.alerted) {
+                cool.alerted = false;
+                alert(AlertLevel.INFO, "risk-room-recovered", "直播间风控暂停结束 · " + roomKey,
+                        "直播间 " + roomKey + " 的风控暂停已结束，恢复按正常间隔刷新。\n"
+                                + "累计暂停次数：" + cool.strikes + " 次（再次被拦会按翻倍时长处理）。\n"
+                                + "当前风控统计：" + summary(),
+                        roomKey);
+            }
             return Gate.OK;
         }
         long remainSec = (cool.until - now + 999L) / 1000L;
@@ -155,7 +230,18 @@ public final class RiskControlMonitor {
      * 进程级降频倍率：命中过密时所有房间一起放慢。
      */
     public static double slowdownFactor() {
-        return System.currentTimeMillis() < slowdownUntil ? SLOWDOWN_FACTOR : 1.0;
+        if (System.currentTimeMillis() >= slowdownUntil) {
+            if (slowdownAlerted) {
+                slowdownAlerted = false;
+                alert(AlertLevel.INFO, "risk-slowdown-recovered", "风控全局降频结束",
+                        "全局降频已结束，所有房间恢复原轮询间隔。\n"
+                                + "当前风控统计：" + summary()
+                                + "\n如果短时间内再次进入降频，建议直接调大 monitor.delayIntervalSec 或减少房间数。",
+                        "risk-slowdown");
+            }
+            return 1.0;
+        }
+        return SLOWDOWN_FACTOR;
     }
 
     /** 汇总，日志/面板/JMX 排查用 */
@@ -179,14 +265,14 @@ public final class RiskControlMonitor {
         return sb.toString();
     }
 
-    /** 房间暂停：第一次 5 分钟，再犯翻倍到上限 20 分钟 */
-    private static void strike(String roomKey, long now, Kind kind) {
+    /** 房间暂停：第一次 5 分钟，再犯翻倍到上限 20 分钟。返回 true 表示这次是新进入暂停（需要告警） */
+    private static boolean strike(String roomKey, long now, Kind kind) {
         RoomCool cool = COOLS.computeIfAbsent(roomKey, k -> new RoomCool());
         cool.lastHitAt = now;
         if (cool.until > now) {
             // 已经在暂停中，不重复叠加时长，只更新原因
             cool.reason = kind.getLabel();
-            return;
+            return false;
         }
         cool.strikes++;
         long coolMs = ROOM_COOL_BASE_MS << Math.min(cool.strikes - 1, 2);
@@ -195,8 +281,10 @@ public final class RiskControlMonitor {
         }
         cool.until = now + coolMs;
         cool.reason = kind.getLabel();
+        cool.alerted = true;
         log.warn("直播间[{}]1 分钟内风控命中 {} 次（{}），暂停刷新 {} 分钟",
                 roomKey, WINDOW_BY_ROOM.get(roomKey), kind.getLabel(), coolMs / 60_000L);
+        return true;
     }
 
     /** 跨窗口时把上一分钟的汇总打出来，然后清零 */
@@ -255,5 +343,7 @@ public final class RiskControlMonitor {
         private volatile long lastHitAt;
         private volatile int strikes;
         private volatile String reason = "";
+        /** 本次暂停是否已经发过告警，用于恢复时补一条通知 */
+        private volatile boolean alerted;
     }
 }

@@ -1,11 +1,14 @@
 package cn.zhangheng.lmr.service;
 
+import cn.hutool.core.util.StrUtil;
 import cn.zhangheng.common.jmx.JmxAttribute;
 import cn.zhangheng.common.jmx.JmxOperation;
 import cn.zhangheng.common.jmx.JmxRegisterUtil;
 import cn.zhangheng.common.setting.ConfigKit;
 import cn.zhangheng.cpolar.CpolarSetting;
 import cn.zhangheng.cpolar.CpolarStarter;
+import cn.zhangheng.record.alert.AlertLevel;
+import cn.zhangheng.record.alert.AlertService;
 import cn.zhangheng.record.bean.Setting;
 import com.zhangheng.util.ThrowableUtil;
 import com.zhangheng.util.TimeUtil;
@@ -34,6 +37,13 @@ public class CpolarToolStarter extends Starter {
     private final CpolarStarter cpolarStarter;
     /** 面板「组件栏」用：HTTP 线程拿不到启动器实例，这里留一个静态引用 */
     private static volatile CpolarToolStarter INSTANCE;
+    /** 巡检周期：cpolar 自行退出、Git 同步失败都要在分钟级被发现，不能等人去翻日志 */
+    private static final long GUARD_INTERVAL_MS = 20_000L;
+    private volatile Thread guardThread;
+    private volatile AlertService alertService;
+    /** 已经告警过的退出时间/Git 失败时间，避免同一事件反复推 */
+    private long alertedExitTime;
+    private long alertedGitFailTime;
 
     public CpolarToolStarter() {
         INSTANCE = this;
@@ -121,6 +131,113 @@ public class CpolarToolStarter extends Starter {
         });
         thread.setDaemon(true);
         thread.start();
+        startGuard();
+    }
+
+    /**
+     * 内网穿透守护：
+     * <ol>
+     *     <li>cpolar 在「本应运行」期间自己退出（非外部主动 stop）→ 系统告警，外部访问此时已经断掉；</li>
+     *     <li>公网地址写入前端仓库的 Git 同步最终失败（队列重试耗尽）→ 系统告警，
+     *         此时 cpolar 还在跑，但跳转页会一直指向旧地址。</li>
+     * </ol>
+     * 只在配置了 cpolar.setting 启动时才有意义，所以由 {@link #start()} 拉起。
+     */
+    private void startGuard() {
+        if (guardThread != null && guardThread.isAlive()) {
+            return;
+        }
+        Thread t = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                try {
+                    TimeUnit.MILLISECONDS.sleep(GUARD_INTERVAL_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                try {
+                    checkCpolarExit();
+                    checkGitFailure();
+                } catch (Exception e) {
+                    log.debug("内网穿透巡检异常：{}", ThrowableUtil.getAllCauseMessage(e));
+                }
+            }
+        }, "cpolar-guard");
+        t.setDaemon(true);
+        guardThread = t;
+        t.start();
+    }
+
+    /** cpolar 进程自行退出：主动停止不算，启动失败/中途崩溃都要报 */
+    private void checkCpolarExit() {
+        long exitTime = cpolarStarter.getLastExitTime();
+        if (exitTime <= 0 || exitTime <= alertedExitTime) {
+            return;
+        }
+        if (cpolarStarter.isStopRequested()) {
+            // 是我们调 stop() 停的：正常关服/重启，不打扰
+            alertedExitTime = exitTime;
+            return;
+        }
+        alertedExitTime = exitTime;
+        try {
+            String content = "内网穿透进程在运行期间自行退出，外部访问已中断。\n"
+                    + "退出码：" + cpolarStarter.getLastExitCode() + "\n"
+                    + "退出时间：" + TimeUtil.toTime(exitTime) + "\n"
+                    + "退出说明：" + StrUtil.blankToDefault(cpolarStarter.getLastExitDetail(), "-") + "\n"
+                    + "最后公网地址：" + StrUtil.blankToDefault(cpolarStarter.getPublicUrl(), "未获取到") + "\n"
+                    + "最近一次 Git 同步：" + gitSummary() + "\n"
+                    + "建议：查看程序目录下 logs/cpolar-run.log，确认 cpolar.setting 的 exePath 是否仍可用、"
+                    + "隧道额度是否用尽，必要时在面板重新启动内网穿透。";
+            alert().send(AlertLevel.ERROR, AlertService.SYSTEM_CATEGORY, "cpolar-stopped",
+                    "内网穿透已自动停止", content, "cpolar");
+        } catch (Exception e) {
+            log.warn("内网穿透停止告警发送失败：{}", ThrowableUtil.getAllCauseMessage(e));
+        }
+    }
+
+    /** Git 同步最终失败（循环重试已结束）：公网地址没写进前端仓库 */
+    private void checkGitFailure() {
+        long failTime = cpolarStarter.getLastGitFailTime();
+        if (failTime <= 0 || failTime <= alertedGitFailTime) {
+            return;
+        }
+        alertedGitFailTime = failTime;
+        try {
+            String content = "公网地址写入前端仓库失败，跳转页会继续指向旧地址。\n"
+                    + "失败时间：" + TimeUtil.toTime(failTime) + "\n"
+                    + "本次尝试次数：" + cpolarStarter.getGitAttempt().get() + "\n"
+                    + "失败原因：" + StrUtil.blankToDefault(cpolarStarter.getLastGitFailReason(), "-") + "\n"
+                    + "当前公网地址：" + StrUtil.blankToDefault(cpolarStarter.getPublicUrl(), "未获取到") + "\n"
+                    + "cpolar 状态：" + (cpolarStarter.isRunning() ? "运行中" : "已停止") + "\n"
+                    + "建议：检查 cpolar.setting 的 gitRepoDir 是否为有效 Git 仓库、"
+                    + "本机 git 凭据与网络是否可用（大概率是 push 失败或 index.lock 冲突）。";
+            alert().send(AlertLevel.ERROR, AlertService.SYSTEM_CATEGORY, "cpolar-git-fail",
+                    "内网穿透 Git 更新失败", content, "cpolar-git");
+        } catch (Exception e) {
+            log.warn("Git 同步失败告警发送失败：{}", ThrowableUtil.getAllCauseMessage(e));
+        }
+    }
+
+    private String gitSummary() {
+        long failTime = cpolarStarter.getLastGitFailTime();
+        if (failTime <= 0) {
+            return "无失败记录";
+        }
+        return "失败（" + TimeUtil.toTime(failTime) + "）："
+                + StrUtil.blankToDefault(cpolarStarter.getLastGitFailReason(), "-");
+    }
+
+    /** 系统级告警出口（全局 Setting，不绑房间） */
+    private AlertService alert() {
+        if (alertService == null) {
+            synchronized (this) {
+                if (alertService == null) {
+                    alertService = new AlertService(ConfigKit.get(Setting.class));
+                }
+            }
+        }
+        return alertService;
     }
 
     @Override
@@ -145,6 +262,10 @@ public class CpolarToolStarter extends Starter {
     @Override
     public void destroy() {
         stop();
+        if (guardThread != null) {
+            guardThread.interrupt();
+            guardThread = null;
+        }
         unregisterMBean();
     }
 
