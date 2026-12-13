@@ -117,6 +117,12 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     protected R room;
     /** 本房间最近一次提交的转码任务：只用于停止监听时判断「真在转码」要不要等，排队中的不阻塞 */
     private volatile Future<?> transcodeFuture;
+    /**
+     * 本次录制开始时所在的场次 id。
+     * 转码（尤其大文件）可能在下播收尾之后才结束，那时内存里的当前场次已清空，
+     * 必须靠这个快照把产物挂回正确的场次，否则历史详情里查不到录像。
+     */
+    private volatile long recordSessionId;
     private final CountPolicy monitorRetryPolicy = new AppendCountPolicy(1, 1, 10);
     private final AppendCountPolicy recordRetryPolicy = new AppendCountPolicy(1, 1, 10);
     private final FixedCountPolicy recorderWaitPolicy = new FixedCountPolicy(500);
@@ -701,9 +707,11 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
         // 转码线程里要引用，必须拿到 effectively final 的副本
         final long fileSize = totalBytes > 0 ? totalBytes : size;
+        // 录制开始时的场次快照：转码结束时当前场次可能已经收尾，不能再从内存取
+        final long sessionId = recordSessionId;
 
         if (!setting.isConvertFlvToMp4()) {
-            recordOriginalFile(path, fileSize, durationMs, definition);
+            registerFile(path, fileSize, durationMs, definition, sessionId, true);
             return;
         }
 
@@ -714,13 +722,16 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             converter = new FlvToMp4(setting.getFfmpegPath());
         } catch (IllegalArgumentException e) {
             log.warn("转码不可用（{}），直接按原文件登记：{}", e.getMessage(), path);
-            recordOriginalFile(path, fileSize, durationMs, definition);
+            registerFile(path, fileSize, durationMs, definition, sessionId, true);
             return;
         }
 
         final String output = path.substring(0, path.lastIndexOf(".")) + ".mp4";
         final String taskName = (room.getNickname() == null ? room.getId() : room.getNickname())
                 + "-" + Paths.get(path).getFileName();
+        // 先按原文件登记（静默，不提示）：大文件转码要几分钟，期间「下播收尾 + 进程退出」都可能发生，
+        // 先把这一段写进历史，转码成功后再把这条改成 mp4，录像绝不会因为转码没跑完就消失
+        registerFile(path, fileSize, durationMs, definition, sessionId, false);
         Future<?> future = FlvTranscodeQueue.submit(taskName, () -> {
             boolean convert;
             try {
@@ -730,47 +741,54 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 convert = false;
             }
             if (!convert) {
-                // 转码失败：源文件还在，按原文件记录，避免历史里丢掉这一段
-                recordOriginalFile(path, fileSize, durationMs, definition);
+                // 转码失败：历史里已经有原文件那条，提示一下真实路径即可
+                log.warn("FLV转MP4未完成，保留原文件记录：{}", path);
+                trayIconUtil.notifyMessage("录制文件保存路径：" + path);
                 return;
             }
             try {
                 log.debug("FlvToMp4视频转换完成！源文件：{} 放入回收站", path);
                 FileTrashUtil.deleteOrMoveToTrash(srcPath);
             } catch (Exception e) {
-                // 源文件没清理掉：仍按原文件登记，历史里不能少这一段
-                log.error("FlvToMp4视频转换完成后清理源文件失败，按原文件登记：" + ThrowableUtil.getAllCauseMessage(e));
-                recordOriginalFile(path, fileSize, durationMs, definition);
+                // 源文件没清理掉：历史里那条仍指向原文件，内容没丢
+                log.error("FlvToMp4视频转换完成后清理源文件失败，保留原文件记录：" + ThrowableUtil.getAllCauseMessage(e));
+                trayIconUtil.notifyMessage("录制文件保存路径：" + path);
                 return;
             }
-            // 只记录最终产物（mp4），避免同一段录像在历史里出现 flv/mp4 两条
+            // 把原文件那条改成成品 mp4，同一段录像在历史里只留一条
             long outSize = -1;
             try {
                 outSize = Files.size(Paths.get(output));
             } catch (IOException ignore) {
             }
             try {
-                SessionRecorder.recordFile(room, output, outSize, durationMs, definition);
+                SessionRecorder.replaceFile(room, sessionId, path, output, outSize, durationMs, definition);
                 trayIconUtil.notifyMessage("录制文件保存路径：" + output);
             } catch (Exception e) {
-                // 源文件已清理，这里失败只能记日志，不能再登记原路径
-                log.error("MP4 登记历史失败：{}，{}", output, ThrowableUtil.getAllCauseMessage(e));
+                log.error("MP4 更新历史失败：{}，{}", output, ThrowableUtil.getAllCauseMessage(e));
             }
         });
         if (future == null) {
-            // 队列已满：不排队等待，直接按原文件登记，宁可晚点转也不能丢录像
-            recordOriginalFile(path, fileSize, durationMs, definition);
+            // 队列已满：原文件已经登记过，不排队等待，提示保留原文件即可
+            trayIconUtil.notifyMessage("转码队列已满，保留原文件：" + path);
             return;
         }
         transcodeFuture = future;
         trayIconUtil.setToolTip("录制文件: " + path + " 视频转码中...");
     }
 
-    /** 不转码/转码不可用时：直接登记原始 flv，并提示保存路径 */
-    private void recordOriginalFile(String path, long fileSize, long durationMs, String definition) {
+    /**
+     * 登记录制产物
+     *
+     * @param notify 是否弹托盘提示：提前登记原文件时静默，等最终产物确定再提示一次
+     */
+    private void registerFile(String path, long fileSize, long durationMs, String definition,
+                              long sessionId, boolean notify) {
         try {
-            SessionRecorder.recordFile(room, path, fileSize, durationMs, definition);
-            trayIconUtil.notifyMessage("录制文件保存路径：" + path);
+            SessionRecorder.recordFile(room, sessionId, path, fileSize, durationMs, definition);
+            if (notify) {
+                trayIconUtil.notifyMessage("录制文件保存路径：" + path);
+            }
         } catch (Exception e) {
             // 转码队列线程里抛异常会被 FutureTask 吞掉，这里必须自己记日志
             log.error("录像登记历史失败：{}，{}", path, ThrowableUtil.getAllCauseMessage(e));
@@ -786,6 +804,9 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     private RecorderTask getRecorderTask() {        RecorderTask.ActionListener actionListener = new RecorderTask.ActionListener() {
             @Override
             public void recorderStart(String url, String saveFilePath, String definition) {
+                // 录制一开始就把场次钉住：这段录像的产物永远归属这一场，
+                // 哪怕转码拖到下播之后才结束
+                recordSessionId = SessionRecorder.currentSessionId(room);
                 trayIconUtil.setStartRecordStatue(true);
             }
 
@@ -1121,8 +1142,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             recorderTask = null;
         }
         Future<?> pendingTranscode = transcodeFuture;
-        transcodeFuture = null;
-        if (FlvTranscodeQueue.isRunning(pendingTranscode)) {
+        transcodeFuture = null;        if (FlvTranscodeQueue.isRunning(pendingTranscode)) {
             // 只等「真在转码」的这一段；排队中的任务不该阻塞停止接口
             // 转码只是收尾动作，不能无限等待：万一 ffmpeg 僵死，停止接口会被长期挂住
             long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);

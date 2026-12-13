@@ -33,6 +33,9 @@ public class LiveStorage {
 
     private static volatile LiveStorage INSTANCE;
 
+    /** 孤儿录制文件找场次时的宽限期：转码可能比场次结束晚很多 */
+    private static final long ORPHAN_GRACE_MS = 6L * 60 * 60 * 1000;
+
     private final StorageConfig config;
     private final SqliteDb db;
     private final SessionDao sessionDao;
@@ -67,6 +70,7 @@ public class LiveStorage {
         db.init();
         LiveStorage storage = new LiveStorage(cfg, db);
         storage.recoverDanglingSessions();
+        storage.repairOrphanRecordFiles();
         storage.normalizeAlertCategories();
         storage.purgeExpired();
         storage.startPurgeTask();
@@ -198,6 +202,43 @@ public class LiveStorage {
     }
 
     /**
+     * 转码成功：把「原文件 flv」那条换成「成品 mp4」那条，同一段录像在历史里只留一条。
+     * 原文件登记时已经累加过场次统计，这里不再重复累加。
+     */
+    public void replaceRecordFile(long sessionId, String roomId, String oldPath, String newPath,
+                                  long sizeBytes, long durationMs, String definition) throws SQLException {
+        if (newPath == null || newPath.isEmpty()) {
+            return;
+        }
+        File f = new File(newPath);
+        // 先判断「原文件那条」在不在：在就说明已经计过数，替换后不能再累加一次
+        boolean hadOld = oldPath != null && !oldPath.isEmpty()
+                && recordFileDao.exists(new File(oldPath).getAbsolutePath());
+        if (hadOld && !new File(oldPath).getAbsolutePath().equalsIgnoreCase(f.getAbsolutePath())) {
+            recordFileDao.deleteByPath(new File(oldPath).getAbsolutePath());
+        }
+        RecordFileInfo info = new RecordFileInfo();
+        info.setSessionId(sessionId > 0 ? sessionId : null);
+        info.setRoomId(roomId);
+        info.setFilePath(f.getAbsolutePath());
+        info.setFileName(f.getName());
+        info.setSizeBytes(sizeBytes > 0 ? sizeBytes : (f.exists() ? f.length() : 0L));
+        info.setDurationMs(durationMs > 0 ? durationMs : null);
+        info.setDefinition(definition);
+        info.setCreatedAt(System.currentTimeMillis());
+        boolean firstTime = !hadOld && !recordFileDao.exists(info.getFilePath());
+        recordFileDao.upsert(info);
+        if (sessionId > 0 && firstTime) {
+            sessionDao.addRecordStat(sessionId, info.getSizeBytes() == null ? 0 : info.getSizeBytes());
+        }
+    }
+
+    /** 该房间最近一场的 id；没有历史返回 0 */
+    public long latestSessionId(String roomId) throws SQLException {
+        return sessionDao.findLatestIdByRoom(roomId);
+    }
+
+    /**
      * 收尾某房间所有进行中场次（监听停止时调用）
      */
     public void closeOpenSessions(String roomId, String reason) throws SQLException {
@@ -299,6 +340,39 @@ public class LiveStorage {
             log.info("已补收尾 {} 条上次未正常结束的场次", ids.size());
         } catch (SQLException e) {
             log.warn("补齐历史场次结束时间失败：{}", e.getMessage());
+        }
+    }
+
+    /**
+     * 把没有归属场次的录制文件挂回对应场次。
+     * <p>
+     * 旧逻辑在转码结束时才从内存里取「当前场次 id」，而大文件转码常常在下播收尾之后才完成，
+     * 取到的就是 0，这条录像在历史详情里永远查不到。这里按房间 + 登记时间做一次补偿，
+     * 让已经产生的孤儿记录（以及任何漏归属的记录）重新出现。
+     */
+    private void repairOrphanRecordFiles() {
+        try {
+            List<RecordFileInfo> orphans = recordFileDao.listOrphans();
+            if (orphans.isEmpty()) {
+                return;
+            }
+            int fixed = 0;
+            for (RecordFileInfo f : orphans) {
+                long ts = f.getCreatedAt();
+                // 宽限 6 小时：转码再慢，也不会比「场次结束 + 6h」更晚
+                long sessionId = sessionDao.findSessionIdAt(f.getRoomId(), ts, ORPHAN_GRACE_MS);
+                if (sessionId <= 0) {
+                    continue;
+                }
+                recordFileDao.attachSession(f.getId(), sessionId);
+                sessionDao.addRecordStat(sessionId, f.getSizeBytes() == null ? 0 : f.getSizeBytes());
+                fixed++;
+            }
+            if (fixed > 0) {
+                log.info("已把 {} 条未归属场次的录制文件挂回对应场次", fixed);
+            }
+        } catch (SQLException e) {
+            log.warn("补偿录制文件归属失败：{}", e.getMessage());
         }
     }
 

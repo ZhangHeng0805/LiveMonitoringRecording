@@ -348,9 +348,48 @@ public class SessionDao {
         return result;
     }
 
+    /** 该房间最近一场（含已结束）：延迟收尾的录制产物用它归属 */
+    public long findLatestIdByRoom(String roomId) throws SQLException {
+        if (roomId == null || roomId.isEmpty()) {
+            return 0L;
+        }
+        return db.execute(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT id FROM live_session WHERE room_id = ? ORDER BY started_at DESC LIMIT 1")) {
+                ps.setString(1, roomId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getLong(1) : 0L;
+                }
+            }
+        });
+    }
+
+    /**
+     * 某个时间点落在哪一场里：场次开始 <= ts，且（未结束 或 结束时间 + 宽限期 >= ts）。
+     * 录制文件的 created_at 是「登记时间」，转码慢时会晚于场次结束，所以要给宽限期。
+     */
+    public long findSessionIdAt(String roomId, long ts, long graceMs) throws SQLException {
+        if (roomId == null || roomId.isEmpty() || ts <= 0) {
+            return 0L;
+        }
+        long grace = Math.max(0L, graceMs);
+        return db.execute(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT id FROM live_session WHERE room_id = ? AND started_at <= ?"
+                            + " AND (ended_at IS NULL OR ended_at + ? >= ?) ORDER BY started_at DESC LIMIT 1")) {
+                ps.setString(1, roomId);
+                ps.setLong(2, ts);
+                ps.setLong(3, grace);
+                ps.setLong(4, ts);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getLong(1) : 0L;
+                }
+            }
+        });
+    }
+
     /** 录制完成后累加产物统计 */
-    public void addRecordStat(long sessionId, long bytes) throws SQLException {
-        db.execute(conn -> {
+    public void addRecordStat(long sessionId, long bytes) throws SQLException {        db.execute(conn -> {
             try (PreparedStatement ps = conn.prepareStatement(
                     "UPDATE live_session SET record_count = record_count + 1,"
                             + " record_bytes = record_bytes + ? WHERE id = ?")) {

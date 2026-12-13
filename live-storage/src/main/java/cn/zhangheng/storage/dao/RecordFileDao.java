@@ -74,6 +74,52 @@ public class RecordFileDao {
         });
     }
 
+    /**
+     * 删除某路径的记录：转码成功后要把「原文件」那条换成「成品」那条，
+     * 保证同一段录像在历史里只有一条
+     */
+    public boolean deleteByPath(String filePath) throws SQLException {
+        if (filePath == null || filePath.isEmpty()) {
+            return false;
+        }
+        return db.execute(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM record_file WHERE file_path = ?")) {
+                ps.setString(1, filePath);
+                return ps.executeUpdate() > 0;
+            }
+        });
+    }
+
+    /** 未归属任何场次的录制文件：转码在「下播收尾」之后才结束时会产生 */
+    public List<RecordFileInfo> listOrphans() throws SQLException {
+        return db.execute(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT id, session_id, room_id, file_path, file_name, size_bytes, duration_ms,"
+                            + " definition, created_at FROM record_file WHERE session_id IS NULL ORDER BY id")) {
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<RecordFileInfo> list = new ArrayList<>();
+                    while (rs.next()) {
+                        list.add(map(rs));
+                    }
+                    return list;
+                }
+            }
+        });
+    }
+
+    /** 把一条录制文件挂到指定场次上 */
+    public void attachSession(long id, long sessionId) throws SQLException {
+        db.execute(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE record_file SET session_id = ? WHERE id = ? AND session_id IS NULL")) {
+                ps.setLong(1, sessionId);
+                ps.setLong(2, id);
+                ps.executeUpdate();
+            }
+            return null;
+        });
+    }
+
     public List<RecordFileInfo> listBySession(long sessionId) throws SQLException {        return db.execute(conn -> {
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT id, session_id, room_id, file_path, file_name, size_bytes, duration_ms,"

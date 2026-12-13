@@ -153,17 +153,56 @@ public final class SessionRecorder {
      * 录制产物落库；同一路径重复上报由 DAO 做覆盖更新
      */
     public static void recordFile(Room room, String path, long sizeBytes, long durationMs, String definition) {
+        recordFile(room, 0L, path, sizeBytes, durationMs, definition);
+    }
+
+    /**
+     * 录制产物落库，可显式指定场次。
+     * <p>
+     * 录制开始时就该把场次 id 抓下来传进来：大文件转码往往在「下播 → 场次收尾」之后才完成，
+     * 那时内存里的当前场次已经清掉，只能靠房间最近一场兜底，绝不能把 session_id 写空，
+     * 否则历史详情按场次查文件就查不到这段录像。
+     *
+     * @param sessionId 录制开始时的场次 id，未知传 0
+     */
+    public static void recordFile(Room room, long sessionId, String path, long sizeBytes,
+                                  long durationMs, String definition) {
         LiveStorage store = storage();
         if (store == null || room == null) {
             return;
         }
         try {
-            Long sessionId = SESSION_IDS.get(key(room));
-            store.addRecordFile(sessionId == null ? 0L : sessionId, room.getId(), path,
-                    sizeBytes, durationMs, definition);
+            long id = resolveSessionId(store, room, sessionId);
+            store.addRecordFile(id, room.getId(), path, sizeBytes, durationMs, definition);
         } catch (SQLException e) {
             log.warn("录制产物记录失败：{}", e.getMessage());
         }
+    }
+
+    /**
+     * 转码成功：把原文件那条记录换成成品那条，避免同一段录像在历史里出现两条
+     */
+    public static void replaceFile(Room room, long sessionId, String oldPath, String newPath,
+                                   long sizeBytes, long durationMs, String definition) {
+        LiveStorage store = storage();
+        if (store == null || room == null) {
+            return;
+        }
+        try {
+            long id = resolveSessionId(store, room, sessionId);
+            store.replaceRecordFile(id, room.getId(), oldPath, newPath, sizeBytes, durationMs, definition);
+        } catch (SQLException e) {
+            log.warn("录制产物更新失败：{}", e.getMessage());
+        }
+    }
+
+    /** 场次 id 归属：显式传入 > 内存当前场次 > 该房间最近一场 */
+    private static long resolveSessionId(LiveStorage store, Room room, long explicit) throws SQLException {
+        if (explicit > 0) {
+            return explicit;
+        }
+        long current = currentSessionId(room);
+        return current > 0 ? current : store.latestSessionId(room.getId());
     }
 
     /**
