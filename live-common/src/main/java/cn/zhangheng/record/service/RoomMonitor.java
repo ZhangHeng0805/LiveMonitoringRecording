@@ -92,6 +92,14 @@ public abstract class RoomMonitor<R extends Room, S extends RoomService<R>> exte
     }
 
     /**
+     * 本场弹幕聊天日志路径；没开弹幕或平台不支持时返回 null。
+     * 录制裁切出多个视频后，按这个日志给每个视频单独生成字幕。
+     */
+    public java.nio.file.Path danmakuLogPath() {
+        return roomService.danmakuLogPath();
+    }
+
+    /**
      * 弹幕连接健康状态（供健康检查器读取，null 表示平台不支持或本场未开启）
      */
     public DanmakuHealthSnapshot danmakuHealth() {

@@ -34,6 +34,12 @@ public abstract class SubtitleGenerator {
     @Setter
     private int delaySec = 3;
     /**
+     * 截止时间（含）：分段录制时，一个视频只取它自己时间范围内的弹幕，
+     * 不传（null）表示日志尾部全部计入。
+     */
+    @Setter
+    private LocalDateTime endTime;
+    /**
      * 日志和字幕统一使用 UTF-8，避免中文日志在 Windows 默认编码下乱码。
      */
     @Setter
@@ -67,6 +73,9 @@ public abstract class SubtitleGenerator {
                     LocalDateTime logTime = LocalDateTime.parse(timeStr, LOG_TIME_FORMAT);
 
                     if (logTime.isBefore(baseTime)) {
+                        continue;
+                    }
+                    if (endTime != null && logTime.isAfter(endTime)) {
                         continue;
                     }
 

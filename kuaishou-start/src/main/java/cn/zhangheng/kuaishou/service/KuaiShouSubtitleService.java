@@ -287,6 +287,14 @@ public class KuaiShouSubtitleService {
         return TimeSleepUtil.sleepMillisQuietly(millis);
     }
 
+    /**
+     * 本场聊天弹幕日志路径；没开始或已经关闭返回 null（录制侧开录时会快照）
+     */
+    public java.nio.file.Path getChatLogPath() {
+        LogUtil chat = chatLog;
+        return chat == null ? null : chat.getLogPath();
+    }
+
     public synchronized void stopSubtitle() {
         running = false;
         expected = false;

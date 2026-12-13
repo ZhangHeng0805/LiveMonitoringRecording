@@ -23,6 +23,7 @@ import cn.zhangheng.record.health.RoomHealthMonitor;
 import cn.zhangheng.record.health.RoomHealthProbe;
 import cn.zhangheng.record.record.Recorder;
 import cn.zhangheng.record.record.RecorderTask;
+import cn.zhangheng.record.subtitle.VideoSubtitleWriter;
 import cn.zhangheng.record.util.LogUtil;
 import cn.zhangheng.record.util.NotificationUtil;
 import cn.zhangheng.record.util.RoomUtils;
@@ -123,6 +124,11 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
      * 必须靠这个快照把产物挂回正确的场次，否则历史详情里查不到录像。
      */
     private volatile long recordSessionId;
+    /**
+     * 本次录制的弹幕日志快照：下播收尾时会先关弹幕再把日志置空，
+     * 而录制文件往往晚一点才写完，必须在开录时就把路径记下来，否则切不出分段字幕。
+     */
+    private volatile Path recordDanmakuLog;
     private final CountPolicy monitorRetryPolicy = new AppendCountPolicy(1, 1, 10);
     private final AppendCountPolicy recordRetryPolicy = new AppendCountPolicy(1, 1, 10);
     private final FixedCountPolicy recorderWaitPolicy = new FixedCountPolicy(500);
@@ -712,6 +718,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
 
         if (!setting.isConvertFlvToMp4()) {
             registerFile(path, fileSize, durationMs, definition, sessionId, true);
+            writeSegmentSubtitle(path, durationMs);
             return;
         }
 
@@ -723,6 +730,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
         } catch (IllegalArgumentException e) {
             log.warn("转码不可用（{}），直接按原文件登记：{}", e.getMessage(), path);
             registerFile(path, fileSize, durationMs, definition, sessionId, true);
+            writeSegmentSubtitle(path, durationMs);
             return;
         }
 
@@ -744,6 +752,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 // 转码失败：历史里已经有原文件那条，提示一下真实路径即可
                 log.warn("FLV转MP4未完成，保留原文件记录：{}", path);
                 trayIconUtil.notifyMessage("录制文件保存路径：" + path);
+                writeSegmentSubtitle(path, durationMs);
                 return;
             }
             try {
@@ -753,6 +762,7 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 // 源文件没清理掉：历史里那条仍指向原文件，内容没丢
                 log.error("FlvToMp4视频转换完成后清理源文件失败，保留原文件记录：" + ThrowableUtil.getAllCauseMessage(e));
                 trayIconUtil.notifyMessage("录制文件保存路径：" + path);
+                writeSegmentSubtitle(path, durationMs);
                 return;
             }
             // 把原文件那条改成成品 mp4，同一段录像在历史里只留一条
@@ -767,10 +777,12 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
             } catch (Exception e) {
                 log.error("MP4 更新历史失败：{}，{}", output, ThrowableUtil.getAllCauseMessage(e));
             }
+            writeSegmentSubtitle(output, durationMs);
         });
         if (future == null) {
             // 队列已满：原文件已经登记过，不排队等待，提示保留原文件即可
             trayIconUtil.notifyMessage("转码队列已满，保留原文件：" + path);
+            writeSegmentSubtitle(path, durationMs);
             return;
         }
         transcodeFuture = future;
@@ -778,11 +790,56 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
     }
 
     /**
+     * 给一个视频切片生成同名字幕（放在视频旁边，如 xxx.mp4 -> xxx.ass）。
+     * <p>
+     * 一场直播可能切成多个视频，弹幕日志却只有一份；这里按视频自身的开始时间 + 时长
+     * 从同一份日志里截出属于它的那一段，字幕时间轴与这个视频对齐。
+     * 日志文件可能很大，放到独立线程里做，不阻塞录制收尾。
+     */
+    private void writeSegmentSubtitle(String mediaPath, long durationMs) {
+        Path logPath = recordDanmakuLog;
+        if (logPath == null) {
+            logPath = currentDanmakuLog();
+        }
+        if (logPath == null) {
+            // 没开弹幕/平台不支持：本来就没有字幕可切
+            return;
+        }
+        final Path logFile = logPath;
+        final Path media = Paths.get(mediaPath);
+        Thread worker = new Thread(() -> {
+            try {
+                File ass = VideoSubtitleWriter.write(logFile, media, durationMs);
+                if (ass != null) {
+                    log.info("分段字幕已生成：{}", ass.getAbsolutePath());
+                }
+            } catch (Throwable t) {
+                log.warn("分段字幕生成失败：{}，{}", media, ThrowableUtil.getAllCauseMessage(t));
+            }
+        }, "segment-subtitle");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /** 当前房间的弹幕聊天日志路径；取不到返回 null */
+    private Path currentDanmakuLog() {
+        M monitor = roomMonitor;
+        if (monitor == null) {
+            return null;
+        }
+        try {
+            return monitor.danmakuLogPath();
+        } catch (Throwable t) {
+            log.debug("获取弹幕日志路径失败：{}", t.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * 登记录制产物
      *
      * @param notify 是否弹托盘提示：提前登记原文件时静默，等最终产物确定再提示一次
-     */
-    private void registerFile(String path, long fileSize, long durationMs, String definition,
+     */    private void registerFile(String path, long fileSize, long durationMs, String definition,
                               long sessionId, boolean notify) {
         try {
             SessionRecorder.recordFile(room, sessionId, path, fileSize, durationMs, definition);
@@ -807,6 +864,9 @@ public abstract class MonitorMain<R extends Room, M extends RoomMonitor<R, ?>> {
                 // 录制一开始就把场次钉住：这段录像的产物永远归属这一场，
                 // 哪怕转码拖到下播之后才结束
                 recordSessionId = SessionRecorder.currentSessionId(room);
+                // 弹幕日志同样在开录时快照：下播收尾先把弹幕日志关掉并置空，
+                // 而录像往往要等转码完成才落定，那时再问就只剩 null
+                recordDanmakuLog = currentDanmakuLog();
                 trayIconUtil.setStartRecordStatue(true);
             }
 

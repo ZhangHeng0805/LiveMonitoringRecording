@@ -61,6 +61,11 @@ public class DouYinRoomService extends RoomService<DouYinRoom> {
     }
 
     @Override
+    public java.nio.file.Path danmakuLogPath() {
+        return subtitleService.getChatLogPath();
+    }
+
+    @Override
     public DanmakuHealthSnapshot danmakuHealth() {
         return subtitleService.health();
     }

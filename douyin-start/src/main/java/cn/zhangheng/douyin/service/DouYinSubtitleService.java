@@ -159,6 +159,14 @@ public class DouYinSubtitleService {
 //        log.info("开启弹幕日志记录!{}", subtitleLog.getLogPath());
     }
 
+    /**
+     * 本场聊天弹幕日志路径；没开始或已经关闭返回 null（录制侧开录时会快照）
+     */
+    public Path getChatLogPath() {
+        LogUtil chat = chatLog;
+        return chat == null ? null : chat.getLogPath();
+    }
+
     public synchronized void stopSubtitle() {
         expected = false;
         if (webcast != null && webcast.isRunning() && subtitleLog != null) {

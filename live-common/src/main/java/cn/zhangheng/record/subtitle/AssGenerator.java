@@ -57,6 +57,14 @@ public class AssGenerator extends SubtitleGenerator {
         );
     }
 
+    /**
+     * 指定输出路径与基准时间：分段录制时用来给每个视频单独出一份字幕，
+     * 基准时间取该视频的开始时间，字幕内的偏移量就与视频画面对齐。
+     */
+    public AssGenerator(int subtitleDurationSec, String inputPath, String outputPath, String baseStartTime) {
+        super(subtitleDurationSec, inputPath, outputPath, baseStartTime);
+    }
+
     public void setXY(int x, int y) {
         this.x = x;
         this.y = y;

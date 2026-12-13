@@ -114,6 +114,11 @@ public class BilibiliService extends RoomService<BiliRoom> {
     }
 
     @Override
+    public java.nio.file.Path danmakuLogPath() {
+        return subtitleService.getChatLogPath();
+    }
+
+    @Override
     public DanmakuHealthSnapshot danmakuHealth() {
         return subtitleService.health();
     }

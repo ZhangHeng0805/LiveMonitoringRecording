@@ -111,6 +111,14 @@ public abstract class RoomService<T extends Room> {
     public abstract boolean isOpenSubtitle();
 
     /**
+     * 本场弹幕聊天日志路径；未开启弹幕、已关闭或平台不支持时返回 null。
+     * 录制分段结束后用它给每个视频单独切一份字幕。
+     */
+    public java.nio.file.Path danmakuLogPath() {
+        return null;
+    }
+
+    /**
      * 弹幕连接健康状态：平台不支持或本场还没开启弹幕时返回 null。
      * 返回的对象只做内存读取，不能阻塞健康检查线程。
      */
